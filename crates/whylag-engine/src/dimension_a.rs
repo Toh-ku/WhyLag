@@ -519,8 +519,9 @@ fn detect_fps_cap(
             matched_reason = Some(format!("贴合显示器刷新率 {refresh} Hz"));
         } else {
             let offset = refresh_f - fps;
-            if offset >= config.gsync_reflex_offset_min_fps
-                && offset <= config.gsync_reflex_offset_max_fps
+            let margin = 0.5;
+            if offset >= config.gsync_reflex_offset_min_fps - margin
+                && offset <= config.gsync_reflex_offset_max_fps + margin
             {
                 matched_reason = Some(format!(
                     "贴合 {refresh} Hz 显示器 G-Sync/FreeSync + Reflex 自动锁帧区间（约 {fps:.0} FPS）"
