@@ -5,8 +5,10 @@
 
 pub mod error;
 pub mod hardware;
+pub mod pdh;
 pub mod qpc;
 
 pub use error::CollectorError;
 pub use hardware::probe_hardware;
+pub use pdh::{PdhCollector, PdhSample, effective_cpu_freq_mhz, parse_gpu_process_instance};
 pub use qpc::QpcClock;
