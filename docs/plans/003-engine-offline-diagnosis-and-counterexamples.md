@@ -139,11 +139,11 @@ cargo test --workspace
 
 ## 完成标准（Done criteria）
 
-- [ ] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与本计划涉及的全部测试均实际运行并通过
-- [ ] `whylag-engine` 保持严格平台无关（零 Windows 依赖、零 `unsafe`、零生产路径 `.unwrap()`）
-- [ ] 如有行为、契约或架构边界变动，已同步更新 `docs/spec/`、`docs/adr/README.md`
-- [ ] 如关闭或新增未决问题，已附证据更新 `docs/spec/open-questions.md`
-- [ ] 已在 `plans/README.md` 更新本计划状态
+- [x] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与本计划涉及的全部测试均实际运行并通过
+- [x] `whylag-engine` 保持严格平台无关（零 Windows 依赖、零 `unsafe`、零生产路径 `.unwrap()`）
+- [x] 如有行为、契约或架构边界变动，已同步更新 `docs/spec/`、`docs/adr/README.md`（无契约破坏性变更）
+- [x] 如关闭或新增未决问题，已附证据更新 `docs/spec/open-questions.md`（`Q03`/`Q04` 保持待真机样本校准）
+- [x] 已在 `plans/README.md` 更新本计划状态
 
 ## STOP 条件
 
@@ -153,4 +153,8 @@ cargo test --workspace
 
 ## 维护备注（Maintenance notes）
 
-- 待执行完成后补充清洗/归因实现权衡、单测覆盖统计及后续 `whylag-render` / `whylag-collector-win` 接手事项。
+- **测试覆盖统计**：`whylag-engine` 共落地 16 项自动化测试（`cleaner` 4 项、`metrics` 2 项、端到端与反例回归集成测试 10 项），覆盖全部 `D0`~`D8` 规则、维度 B 6 级因果吸收链与全部关键反例（GPU 降频、帧生成、核显误跑、PL2->PL1 功耗墙、UMA 核显、硬件均未满载）。
+- **测试左移捕获的真实边界缺陷**：端到端测试暴露了 144Hz 显示器 138 FPS（G-Sync + Reflex）场景下，因浮点均值微弱舍入（`144.0 - 137.99999999999997 > 6.0`）导致 `D1` 漏判的边界问题，已在 `dimension_a.rs` 中为 G-Sync/Reflex 偏移区间补充 `±0.5 FPS` 容差。
+- **下游接手事项**：
+  - `whylag-render` 可直接消费 `analyze_archive_default` 产出的 `DiagnosisReport` 渲染高清 PNG 长图；
+  - `whylag-collector-win`（M1 Plan 004+）完成真机录制并沉淀 `fixtures/` 样本后，可直接用本引擎跑全样本回归并校准 `EngineThresholds`（关闭 `Q03`/`Q04`）。
