@@ -135,11 +135,11 @@ cargo run -p whylag-cli -- probe --secs 3
 
 ## 完成标准（Done criteria）
 
-- [ ] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部测试实际运行并通过
-- [ ] `whylag-cli probe --secs 3` 在本机 Windows 真机成功输出硬件画像与实时遥测
-- [ ] 所有 `unsafe` 严格隔离在 `whylag-collector-win` 且均附 `// SAFETY:` 注释，零生产 `.unwrap()`
-- [ ] 未引入任何禁用 Win32 接口（`IDXGIAdapter3::QueryVideoMemoryInfo`、`CallNtPowerInformation`、PDH `Process(*)`）
-- [ ] 已按细粒度步骤分别提交并更新 `docs/spec/open-questions.md` 与 `docs/plans/README.md`
+- [x] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部测试实际运行并通过（全 Workspace 36 passed, 0 failed）
+- [x] `whylag-cli probe --secs 3` 在本机 Windows 真机成功输出硬件画像与实时遥测
+- [x] 所有 `unsafe` 严格隔离在 `whylag-collector-win` 且均附 `// SAFETY:` 注释，零生产 `.unwrap()`
+- [x] 未引入任何禁用 Win32 接口（`IDXGIAdapter3::QueryVideoMemoryInfo`、`CallNtPowerInformation`、PDH `Process(*)`）
+- [x] 已按细粒度步骤分别提交并更新 `docs/spec/open-questions.md` 与 `docs/plans/README.md`
 
 ## STOP 条件
 
@@ -150,4 +150,12 @@ cargo run -p whylag-cli -- probe --secs 3
 
 ## 维护备注（Maintenance notes）
 
-- 待执行完成后补充本机 `whylag-cli probe` 实测数据摘要、PDH 计数器可用性实录及 Plan 005（PresentMon SDK v2 动态 FFI + ETW）接手事项。
+- **真机实测摘要（AMD Ryzen 9 7940HX + RTX 4060 Laptop GPU + Radeon 610M 双显卡本）**：
+  - 硬件画像：正确识别 `16 physical / 32 logical cores`、`15583 MiB RAM`、`NvmeSsd`、`2560x1600 @ 165 Hz`、`QPC 10000000 Hz`，并准确将 `RTX 4060 Laptop GPU` 归类为 `Discrete`、`AMD Radeon(TM) 610M` 归类为 `UMA/iGPU`。
+  - 实时遥测：无需管理员权限成功采集 CPU 总载 `11.4%`、单核峰值 `100.0%`、有效频率 `2792.2 MHz`、RAM 占用、目标 GPU 进程 `WDDM` 专用显存 `220.7 MiB` / 共享显存 `13.5 MiB`（`luid:0x00000000_0x00013C61` 与 `DXGI` 独显精确匹配）及 Top 3 后台进程。
+- **真机左移捕获的 2 处底层缺陷**：
+  1. `GetLogicalProcessorInformationEx` 中单个 `RelationProcessorCore` 条目（48 字节）小于完整 tagged union 大小，循环边界原误用 `size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()` 导致漏数最后一个核心（16 核报成 15 核），已修正为先读 8 字节头再按 `entry_size` 边界检查。
+  2. Windows PDH 单核通配符路径应为 `\Processor Information(*)\% Processor Utility`（而非 `(*, *)`），已修正并通过实机验证。
+- **Plan 005 接手事项**：
+  - 双显卡 MUX 机型 `DXGI` 枚举出同一独显的两个 `LUID`，Plan 005 接入 PresentMon SDK v2 时需注意按 `PCI Bus ID` / `LUID` 去重绑定活跃渲染适配器；
+  - `windows v0.61.3` 已证实完全兼容 `stable-x86_64-pc-windows-gnu`，Plan 005 可继续基于 `libloading` 动态加载 `PresentMonAPI2Loader.dll`。

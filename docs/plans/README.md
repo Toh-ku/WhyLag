@@ -36,4 +36,4 @@
 | [001](001-workspace-skeleton-builds-cleanly.md) | Cargo Workspace 工程骨架零警告编译运行且与文档体系对齐 | M0 | S | ADR-0001 / ADR-0002 / ADR-0003 | `DONE` |
 | [002](002-schema-archive-roundtrip-and-sanitization.md) | `whylag-schema` 离线回放包读写、脱敏校验与诊断报告契约通过全量单测 | M1 | M | Plan 001 / ADR-0003 | `DONE` |
 | [003](003-engine-offline-diagnosis-and-counterexamples.md) | `whylag-engine` 离线清洗、维度 A/B 多维证据诊断与反例回归测试通过 | M2 | L | Plan 002 / ADR-0003 | `DONE` |
-| [004](004-win-supplemental-collectors-and-cli-probe.md) | `whylag-collector-win` Windows 原生补充采集层与 `whylag-cli probe` 真机验证通过 | M1 | L | Plan 002 / ADR-0002 | `IN PROGRESS` |
+| [004](004-win-supplemental-collectors-and-cli-probe.md) | `whylag-collector-win` Windows 原生补充采集层与 `whylag-cli probe` 真机验证通过 | M1 | L | Plan 002 / ADR-0002 | `DONE` |
