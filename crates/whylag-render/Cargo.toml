@@ -1,0 +1,14 @@
+[package]
+name = "whylag-render"
+description = "Native PNG diagnosis card renderer (SVG + resvg) for WhyLag."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+whylag-schema.workspace = true
+
+[lints]
+workspace = true

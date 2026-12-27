@@ -1,0 +1,13 @@
+[package]
+name = "whylag-schema"
+description = "Versioned trace archive (.whylag.jsonl.zst) and diagnosis report schemas for WhyLag."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

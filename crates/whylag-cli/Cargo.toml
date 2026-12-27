@@ -1,0 +1,19 @@
+[package]
+name = "whylag-cli"
+description = "Command-line interface for recording, offline replay analysis, and card rendering."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+whylag-schema.workspace = true
+whylag-engine.workspace = true
+whylag-render.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+whylag-collector-win.workspace = true
+
+[lints]
+workspace = true
