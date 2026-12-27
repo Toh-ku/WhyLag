@@ -1,6 +1,12 @@
 //! Windows-specific telemetry collector for `WhyLag`.
 //!
 //! Integrates Intel `PresentMon` SDK v2 alongside native Windows supplemental collectors
-//! (PDH, `NtQuerySystemInformation`, and lightweight kernel ETW).
+//! (`PDH`, `NtQuerySystemInformation`, and lightweight kernel `ETW`).
 
-use whylag_schema as _;
+pub mod error;
+pub mod hardware;
+pub mod qpc;
+
+pub use error::CollectorError;
+pub use hardware::probe_hardware;
+pub use qpc::QpcClock;
