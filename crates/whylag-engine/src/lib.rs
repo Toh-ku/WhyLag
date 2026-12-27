@@ -6,7 +6,9 @@
 pub mod cleaner;
 pub mod config;
 pub mod error;
+pub mod metrics;
 
 pub use cleaner::{CleanedSession, TickInterval, clean_archive};
 pub use config::EngineThresholds;
 pub use error::EngineError;
+pub use metrics::{SessionMetrics, compute_metrics};
