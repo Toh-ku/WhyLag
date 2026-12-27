@@ -172,22 +172,31 @@ fn query_cpu_core_counts() -> (u32, u32) {
     let limit = (needed_bytes as usize).min(buf_bytes_len);
     let base_ptr = aligned_buf.as_ptr().cast::<u8>();
 
-    while offset + std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>() <= limit {
-        // SAFETY: `offset` is bounded by `limit`, and `read_unaligned` handles arbitrary entry offsets.
-        let entry = unsafe {
-            base_ptr
-                .add(offset)
-                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()
-                .read_unaligned()
-        };
-        let entry_size = entry.Size as usize;
-        if entry_size == 0 || offset + entry_size > limit {
+    // Header of `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` is `(Relationship: i32, Size: u32)` = 8 bytes.
+    // Individual `RelationProcessorCore` entries are smaller than the full tagged union size, so we must
+    // bound-check against `entry_size`, NOT `size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()`.
+    let header_size = 8usize;
+    let proc_rel_size =
+        std::mem::size_of::<windows::Win32::System::SystemInformation::PROCESSOR_RELATIONSHIP>();
+
+    while offset + header_size <= limit {
+        // SAFETY: `offset + 8 <= limit`; reads the leading `(Relationship, Size)` header unaligned.
+        let relationship = unsafe { base_ptr.add(offset).cast::<i32>().read_unaligned() };
+        // SAFETY: `offset + 8 <= limit`; reads `Size` at offset + 4 unaligned.
+        let entry_size =
+            unsafe { base_ptr.add(offset + 4).cast::<u32>().read_unaligned() } as usize;
+        if entry_size < header_size || offset + entry_size > limit {
             break;
         }
-        if entry.Relationship == RelationProcessorCore {
+        if relationship == RelationProcessorCore.0 && entry_size >= header_size + proc_rel_size {
             physical = physical.saturating_add(1);
-            // SAFETY: Valid union variant for `RelationProcessorCore`.
-            let proc = unsafe { entry.Anonymous.Processor };
+            // SAFETY: `offset + header_size + proc_rel_size <= limit`; reads `PROCESSOR_RELATIONSHIP`.
+            let proc = unsafe {
+                base_ptr
+                    .add(offset + header_size)
+                    .cast::<windows::Win32::System::SystemInformation::PROCESSOR_RELATIONSHIP>()
+                    .read_unaligned()
+            };
             let mask = proc.GroupMask[0].Mask;
             logical = logical.saturating_add(mask.count_ones());
         }

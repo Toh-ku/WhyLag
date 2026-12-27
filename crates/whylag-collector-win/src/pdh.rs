@@ -143,7 +143,7 @@ mod win_impl {
             );
             let cpu_per_core_util = add_counter(
                 handle.0,
-                w!(r"\Processor Information(*, *)\% Processor Utility"),
+                w!(r"\Processor Information(*)\% Processor Utility"),
             );
             let page_reads_per_sec = add_counter(handle.0, w!(r"\Memory\Page Reads/sec"));
             let gpu_dedicated =
