@@ -5,10 +5,12 @@
 
 pub mod cleaner;
 pub mod config;
+pub mod dimension_a;
 pub mod error;
 pub mod metrics;
 
 pub use cleaner::{CleanedSession, TickInterval, clean_archive};
 pub use config::EngineThresholds;
+pub use dimension_a::{DimensionAResult, evaluate_dimension_a};
 pub use error::EngineError;
 pub use metrics::{SessionMetrics, compute_metrics};
