@@ -1,0 +1,31 @@
+# 实施计划（Plans）
+
+计划是一份**无需猜测即可按步骤执行**的实施说明书，面向 Coding Agent 与人类开发者。
+
+**保留历史原则：** 计划文件永远不删除，只在下方总表中更新状态，以便追溯每次变更的上下文与实测结论。
+
+## 命名与格式
+
+- 复制 [TEMPLATE.md](TEMPLATE.md) 创建新计划。
+- 文件命名：`NNN-<达成的结果-kebab-case>.md`，名称必须描述**完成后什么成为事实**，而不是笼统的模块名（例如 `001-workspace-skeleton-builds-cleanly.md`）。
+- 每一份 `plans/NNN-*.md` 都必须登记在下方总表中。
+
+## 状态说明
+
+`TODO`（待执行）｜`IN PROGRESS`（进行中）｜`DONE`（已完成）｜`DONE (manual run pending)`（代码完成，待手工实测）｜`BLOCKED: <原因>`（阻塞）｜`WITHDRAWN`（已撤回）｜`SUPERSEDED BY NNN`（已被替代）。
+
+## 里程碑
+
+| 编号 | 名称 | 核心产出 | 对应计划 | 退出验收标准（Exit criteria） | 状态 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **M0** | 工程骨架与文档对齐 | Cargo Workspace 5 个 Crate 骨架、`fixtures/` 规范、`spec/` + `adr/` + `plans/` 对齐 | [001](001-workspace-skeleton-builds-cleanly.md) | `cargo fmt --check`、`cargo check`、`cargo clippy -- -D warnings`、`cargo test` 与 `whylag-cli` 零警告通过 | `DONE` |
+| **M1** | 采集原型与离线回放契约 | `whylag-schema`（`.whylag.jsonl.zst`）+ `whylag-collector-win`（PresentMon SDK v2 + PDH/ETW）+ `whylag-cli` 录制与脱敏 + 15~20 份 `fixtures/` 样本 | 待拆解（`002+`） | 真机游戏录制无感低开销，生成可校验的脱敏回放包，关闭 `Q01`、`Q02`、`Q05` | `TODO` |
+| **M2** | 样本驱动诊断引擎与 PNG 出图 | `whylag-engine`（脏片段清洗、D0~D8 多维证据评分、维度 B 因果吸收链）+ `whylag-render`（`resvg` 高清 PNG 长图） | 待拆解 | `fixtures/` 全样本回归测试通过，CLI 可直接离线分析并导出高清 PNG 求助图，关闭 `Q03`、`Q04`、`Q06` | `TODO` |
+| **M3** | Tauri v2 桌面端与 v0.1 发布 | `apps/whylag-desktop` 3 视图 UI、托盘驻留、`RegisterHotKey`、3 秒帧流守卫、本地历史记录与安装包 | 待拆解 | 端到端录制->防盲录确认->报告展示->导出长图/回放包跑通并打通 Release 打包 | `TODO` |
+| **M4** | v0.2 社区增强 | PawnIO 可选 CPU 测温、防冷缓存受控 A/B 对比、折叠专业时间轴、中英双语 | 待拆解 | 按 v0.1 社区真实样本反馈逐项落地验收 | `TODO` |
+
+## 计划总表
+
+| 编号 | 达成结果 | 里程碑 | 规模 | 依赖 | 状态 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [001](001-workspace-skeleton-builds-cleanly.md) | Cargo Workspace 工程骨架零警告编译运行且与文档体系对齐 | M0 | S | ADR-0001 / ADR-0002 / ADR-0003 | `DONE` |
