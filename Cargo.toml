@@ -21,6 +21,11 @@ whylag-engine = { path = "crates/whylag-engine" }
 whylag-render = { path = "crates/whylag-render" }
 whylag-collector-win = { path = "crates/whylag-collector-win" }
 
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+zstd = "0.13"
+
 [workspace.lints.rust]
 unsafe_code = "warn"
 missing_docs = "warn"
