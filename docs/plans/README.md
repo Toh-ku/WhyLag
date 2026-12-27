@@ -20,7 +20,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **M0** | 工程骨架与文档对齐 | Cargo Workspace 5 个 Crate 骨架、`fixtures/` 规范、`spec/` + `adr/` + `plans/` 对齐 | [001](001-workspace-skeleton-builds-cleanly.md) | `cargo fmt --check`、`cargo check`、`cargo clippy -- -D warnings`、`cargo test` 与 `whylag-cli` 零警告通过 | `DONE` |
 | **M1** | 采集原型与离线回放契约 | `whylag-schema`（`.whylag.jsonl.zst`）+ `whylag-collector-win`（PresentMon SDK v2 + PDH/ETW）+ `whylag-cli` 录制与脱敏 + 15~20 份 `fixtures/` 样本 | [002](002-schema-archive-roundtrip-and-sanitization.md)（后续 `003+`） | 真机游戏录制无感低开销，生成可校验的脱敏回放包，关闭 `Q01`、`Q02`、`Q05` | `IN PROGRESS` |
-| **M2** | 样本驱动诊断引擎与 PNG 出图 | `whylag-engine`（脏片段清洗、D0~D8 多维证据评分、维度 B 因果吸收链）+ `whylag-render`（`resvg` 高清 PNG 长图） | 待拆解 | `fixtures/` 全样本回归测试通过，CLI 可直接离线分析并导出高清 PNG 求助图，关闭 `Q03`、`Q04`、`Q06` | `TODO` |
+| **M2** | 样本驱动诊断引擎与 PNG 出图 | `whylag-engine`（脏片段清洗、D0~D8 多维证据评分、维度 B 因果吸收链）+ `whylag-render`（`resvg` 高清 PNG 长图） | [003](003-engine-offline-diagnosis-and-counterexamples.md)（后续 `004+`） | `fixtures/` 全样本回归测试通过，CLI 可直接离线分析并导出高清 PNG 求助图，关闭 `Q03`、`Q04`、`Q06` | `IN PROGRESS` |
 | **M3** | Tauri v2 桌面端与 v0.1 发布 | `apps/whylag-desktop` 3 视图 UI、托盘驻留、`RegisterHotKey`、3 秒帧流守卫、本地历史记录与安装包 | 待拆解 | 端到端录制->防盲录确认->报告展示->导出长图/回放包跑通并打通 Release 打包 | `TODO` |
 | **M4** | v0.2 社区增强 | PawnIO 可选 CPU 测温、防冷缓存受控 A/B 对比、折叠专业时间轴、中英双语 | 待拆解 | 按 v0.1 社区真实样本反馈逐项落地验收 | `TODO` |
 
@@ -30,3 +30,4 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [001](001-workspace-skeleton-builds-cleanly.md) | Cargo Workspace 工程骨架零警告编译运行且与文档体系对齐 | M0 | S | ADR-0001 / ADR-0002 / ADR-0003 | `DONE` |
 | [002](002-schema-archive-roundtrip-and-sanitization.md) | `whylag-schema` 离线回放包读写、脱敏校验与诊断报告契约通过全量单测 | M1 | M | Plan 001 / ADR-0003 | `DONE` |
+| [003](003-engine-offline-diagnosis-and-counterexamples.md) | `whylag-engine` 离线清洗、维度 A/B 多维证据诊断与反例回归测试通过 | M2 | L | Plan 002 / ADR-0003 | `IN PROGRESS` |
