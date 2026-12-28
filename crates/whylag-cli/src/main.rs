@@ -413,11 +413,7 @@ fn print_hardware_profile(
         "CPU:       {} ({} physical / {} logical cores)",
         hw.cpu_model, hw.physical_cores, hw.logical_cores
     );
-    println!(
-        "RAM:       {} MiB ({} GiB)",
-        hw.total_ram_mb,
-        hw.total_ram_mb / 1024
-    );
+    println!("RAM:       {} MiB", hw.total_ram_mb);
     println!("Disk:      {:?}", hw.game_disk_type);
     println!(
         "Display:   {}x{} @ {} Hz",

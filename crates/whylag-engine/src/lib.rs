@@ -108,10 +108,9 @@ fn format_hardware_summary(hw: &HardwareProfile) -> String {
         .or_else(|| hw.gpus.first())
         .map_or_else(
             || "Unknown GPU".to_owned(),
-            |g| format!("{} ({} GB)", g.name, g.vram_mb / 1024),
+            |g| format!("{} ({} MiB)", g.name, g.vram_mb),
         );
 
-    let ram_gb = hw.total_ram_mb / 1024;
     let disk_label = match hw.game_disk_type {
         DiskType::NvmeSsd => "NVMe SSD",
         DiskType::SataSsd => "SATA SSD",
@@ -120,7 +119,40 @@ fn format_hardware_summary(hw: &HardwareProfile) -> String {
     };
 
     format!(
-        "{} | {gpu_label} | {ram_gb} GB RAM | {disk_label}",
-        hw.cpu_model
+        "{} | {gpu_label} | {} MiB RAM | {disk_label}",
+        hw.cpu_model, hw.total_ram_mb
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use whylag_schema::GpuAdapterInfo;
+
+    use super::*;
+
+    #[test]
+    fn hardware_summary_displays_exact_mib_without_rounding() {
+        let hw = HardwareProfile {
+            cpu_model: "AMD Ryzen 9 7940HX".to_owned(),
+            physical_cores: 16,
+            logical_cores: 32,
+            total_ram_mb: 15_583,
+            gpus: vec![GpuAdapterInfo {
+                name: "NVIDIA GeForce RTX 4060 Laptop GPU".to_owned(),
+                pci_bus_id: "luid:0x00000000_0x00013C2D".to_owned(),
+                vram_mb: 7_956,
+                is_uma: false,
+                is_discrete: true,
+            }],
+            display_refresh_hz: Some(165),
+            display_width: Some(2560),
+            display_height: Some(1600),
+            game_disk_type: DiskType::NvmeSsd,
+        };
+
+        assert_eq!(
+            format_hardware_summary(&hw),
+            "AMD Ryzen 9 7940HX | NVIDIA GeForce RTX 4060 Laptop GPU (7956 MiB) | 15583 MiB RAM | NVMe SSD"
+        );
+    }
 }
