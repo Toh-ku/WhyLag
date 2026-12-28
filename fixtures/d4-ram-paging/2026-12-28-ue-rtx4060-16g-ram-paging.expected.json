@@ -1,0 +1,17 @@
+{
+  "fixture": "2026-12-28-ue-rtx4060-16g-ram-paging.whylag.jsonl.zst",
+  "captured_at": "2026-12-28",
+  "host_summary": "AMD Ryzen 9 7940HX + NVIDIA GeForce RTX 4060 Laptop GPU (7956 MiB) + 15583 MiB RAM + NVMe SSD @ 2560x1600",
+  "scenario": "Real 3D UE game capture (Client-Win64-Shipping.exe) under 16 GB RAM pressure (88%-93% used, 1752/s median and 7190/s peak hard page reads) while RTX 4060 runs near full compute load (2595 MHz, 104-116 W, ~93% GPU busy).",
+  "expected": {
+    "primary_kind": "ram_paging",
+    "primary_min_confidence": "high",
+    "secondary_kind": "gpu_bound",
+    "frame_gen_detected": false,
+    "expected_stutter_causes": ["ram_paging"]
+  },
+  "calibration_notes": [
+    "Between t=2.16s and t=11.57s RAM sat at 88.3%-89.8% while Page Reads/sec already surged to 2336-4595/s (including a 159.5ms hitch at 89.8% RAM / 4088/s page reads), informing Q04 threshold calibration.",
+    "PresentMon v2.6.1 on this NVIDIA consumer GPU did not export GPUTemperatureLimited/GPUPowerLimited/GPUSustainedPowerLimit (all gracefully Unavailable)."
+  ]
+}

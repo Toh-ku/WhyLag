@@ -10,6 +10,7 @@ dist/
 # Local recordings & generated reports (keep tracked fixtures only)
 *.whylag.jsonl
 *.whylag.jsonl.zst
+!fixtures/**/*.whylag.jsonl.zst
 *.png
 !docs/**/*.png
 

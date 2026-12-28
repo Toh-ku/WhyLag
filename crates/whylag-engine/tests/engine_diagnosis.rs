@@ -501,3 +501,37 @@ fn rejects_too_short_session_with_structured_error() {
         EngineError::InsufficientEffectiveDuration { .. }
     ));
 }
+
+#[test]
+fn real_fixture_d4_ram_paging_with_d5_gpu_bound_regression() {
+    use std::path::Path;
+    use whylag_schema::read_archive_from_path;
+
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .join("fixtures")
+        .join("d4-ram-paging")
+        .join("2026-12-28-ue-rtx4060-16g-ram-paging.whylag.jsonl.zst");
+
+    let archive = read_archive_from_path(&fixture_path).expect("real fixture loads and validates");
+    let report = analyze_archive_default(&archive).expect("real fixture diagnoses cleanly");
+
+    assert_eq!(report.game_name, "Client-Win64-Shipping.exe");
+    assert!(!report.frame_gen_detected);
+    assert_eq!(report.primary.kind, BottleneckKind::RamPaging);
+    assert_eq!(report.primary.confidence, Confidence::High);
+    assert_eq!(
+        report.secondary.as_ref().map(|s| s.kind),
+        Some(BottleneckKind::GpuBound)
+    );
+    assert!(
+        report
+            .stutter_breakdown
+            .iter()
+            .any(|s| s.cause == StutterCause::RamPaging && s.count > 0)
+    );
+    assert!(report.hardware_summary.contains("7956 MiB"));
+    assert!(report.hardware_summary.contains("15583 MiB RAM"));
+}
