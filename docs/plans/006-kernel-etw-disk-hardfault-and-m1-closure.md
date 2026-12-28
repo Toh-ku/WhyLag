@@ -139,11 +139,11 @@ cargo test --workspace
   - `windows v0.61.3`（新增 `Win32_System_Diagnostics_Etw` + `Win32_System_Time`）在 `windows-gnu` 下零警告编译通过；
   - 60 项全量单测（含 `DiskIo_TypeGroup1` v2/v3、`PageFault_HardFault` 解码、25ms 突发聚合、脱敏过滤及 `etw -> recorder -> whylag-engine` 维度 B `DiskReadLatency` / `RamPaging` 联调单测）全部通过；
   - 本机非提权标准终端实测 `whylag-cli record`：`Kernel ETW` 优雅降级输出 `Degraded (requires Administrator privileges for kernel DiskIO/HardFault ETW)`，不影响 L1/L2/L3 录制，`logman query -ets` 确认零 `WhyLagKernelETW_*` 残留会话。
-- **待维护者在管理员 PowerShell 手工跑一次的内核 ETW 实测命令（状态标为 `DONE (manual run pending)`）**：
-  - 在**以管理员身份运行**的 PowerShell 终端中执行（可针对游戏进程或任意活动进程测试 10~30s）：
-    ```powershell
-    cargo run -p whylag-cli -- record --pid <GAME_PID> --secs 30 --out sample_etw.whylag.jsonl.zst --analyze
-    ```
-  - 预期可见 `Kernel ETW: Active (DiskIO + HardFault)` 且 `Records:` 中 `kernel ETW events > 0`，结束后运行 `logman query -ets | Select-String WhyLagKernelETW` 无输出即确认零会话残留。
+- **管理员终端真机内核 `ETW` 端到端验收通过（2026-12-28，状态正式更新为 `DONE`）**：
+  - 首次管理员实测暴露 Windows `ProcessTrace` 未传 `PROCESS_TRACE_MODE_RAW_TIMESTAMP` 时会将 `ClientContext = 1` 的 QPC 时间戳隐式转为 1601 `FILETIME`，已通过 `aa4db93` 修复并补充 QPC 范围单元测试断言；
+  - 修复后复测 30s 真实 3D 游戏（`Client-Win64-Shipping.exe`，2560×1600，`RTX 4060 Laptop GPU` + `15583 MiB RAM`）：
+    - 三层时间戳严丝合缝落在同一 QPC 时钟域（帧流 `186911612436..187209547439`、状态快照 `186912136037..187211850460`、内核 ETW `186911546268..187217524541`）；
+    - 共捕获 **3,909 条内核 ETW 记录**（`2,073` 条 `DiskIO` + `1,836` 条 `HardFault` 聚合桶，合计 `48,287` 次硬分页、其中 `39,658` 次来自目标游戏），Top 10 大卡顿全部在 `[-150ms, +50ms]` 窗口内直接命中数百次目标游戏硬分页，`whylag-cli analyze` 准确输出 `Primary: RamPaging [High]` + `Secondary: GpuBound [Medium]` + `34x [RamPaging]`；
+    - 录制结束后 `logman query -ets` 确认零 `WhyLagKernelETW_*` 残留会话。
 - **Plan 007 接手事项**：
   - 进入 M2 `whylag-render`（SVG 模板 + `resvg` 后端原生 PNG 诊断长图渲染 + `whylag-cli render`，推进关闭 `Q06`）。
