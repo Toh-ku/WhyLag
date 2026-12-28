@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use whylag_schema::{FrameSample, FrameType, GpuTelemetry, MetricValue, PresentMode, QpcTick};
@@ -31,19 +32,25 @@ pub struct PrivateServiceConfig {
     pub enable_mock_telemetry: bool,
 }
 
+static PRIVATE_SERVICE_SEQ: AtomicU64 = AtomicU64::new(1);
+
 impl PrivateServiceConfig {
-    /// Builds an isolated per-process private service configuration targeting `service_exe`.
+    /// Builds an isolated per-session private service configuration targeting `service_exe`.
+    ///
+    /// Includes a process-wide monotonic sequence counter so repeated recordings inside a
+    /// long-lived desktop process never collide on named pipes, shared memory, or ETW sessions.
     #[must_use]
     pub fn isolated(service_exe: impl Into<PathBuf>, tag: &str) -> Self {
         let pid = std::process::id();
+        let seq = PRIVATE_SERVICE_SEQ.fetch_add(1, Ordering::Relaxed);
         let clean_tag: String = tag
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
             .collect();
         let suffix = if clean_tag.is_empty() {
-            format!("{pid}")
+            format!("{pid}_{seq}")
         } else {
-            format!("{pid}_{clean_tag}")
+            format!("{pid}_{clean_tag}_{seq}")
         };
 
         Self {
@@ -1859,5 +1866,14 @@ mod tests {
                 panic!("unexpected error launching private PresentMonService: {other}");
             }
         }
+    }
+
+    #[test]
+    fn private_service_isolated_generates_distinct_pipe_names_per_session() {
+        let a = PrivateServiceConfig::isolated("PresentMonService.exe", "rec");
+        let b = PrivateServiceConfig::isolated("PresentMonService.exe", "rec");
+        assert_ne!(a.control_pipe, b.control_pipe);
+        assert_ne!(a.shm_name_prefix, b.shm_name_prefix);
+        assert_ne!(a.etw_session_name, b.etw_session_name);
     }
 }

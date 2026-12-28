@@ -4,6 +4,7 @@
 //! (`PDH`, `NtQuerySystemInformation`, and lightweight kernel `ETW`).
 
 pub mod audio;
+pub mod elevation;
 pub mod error;
 pub mod etw;
 pub mod hardware;
@@ -17,6 +18,7 @@ pub mod recorder;
 pub mod supplemental;
 
 pub use audio::{AudioCue, play_audio_cue};
+pub use elevation::{is_current_process_elevated, relaunch_current_exe_elevated};
 pub use error::CollectorError;
 pub use etw::{EtwEventAggregator, EtwFilterConfig, KernelEtwCollector, TimestampedKernelEvent};
 pub use hardware::probe_hardware;
