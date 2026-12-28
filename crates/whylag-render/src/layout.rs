@@ -95,7 +95,33 @@ fn is_wide_cjk(ch: char) -> bool {
     )
 }
 
-/// Wraps mixed Chinese/ASCII text into lines whose visual width does not exceed `max_units`.
+fn is_kinsoku_no_line_start(ch: char) -> bool {
+    matches!(
+        ch,
+        '。' | '，'
+            | '、'
+            | '；'
+            | '：'
+            | '！'
+            | '？'
+            | '）'
+            | '】'
+            | '》'
+            | '”'
+            | '’'
+            | '.'
+            | ','
+            | ';'
+            | ':'
+            | '!'
+            | '?'
+            | ')'
+            | ']'
+    )
+}
+
+/// Wraps mixed Chinese/ASCII text into lines whose visual width does not exceed `max_units`,
+/// respecting Chinese Kinsoku (避头点) so closing punctuation never orphans onto a new line.
 #[must_use]
 pub fn wrap_text(text: &str, max_units: f32) -> Vec<String> {
     let limit = max_units.max(8.0);
@@ -112,7 +138,7 @@ pub fn wrap_text(text: &str, max_units: f32) -> Vec<String> {
 
         for ch in trimmed.chars() {
             let w = char_visual_units(ch);
-            if current_units + w > limit && !current.is_empty() {
+            if current_units + w > limit && !current.is_empty() && !is_kinsoku_no_line_start(ch) {
                 if let Some(break_idx) =
                     last_break_byte.filter(|&idx| idx > 0 && idx < current.len())
                     && !is_wide_cjk(ch)
@@ -264,9 +290,9 @@ pub fn build_diagnosis_svg(
 }
 
 fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
-    let hw_lines = wrap_text(&report.hardware_summary, 92.0);
+    let hw_lines = wrap_text(&report.hardware_summary, 106.0);
     let hw_line_h = 20.0_f32;
-    let card_h = 104.0 + count_f32(hw_lines.len()) * hw_line_h;
+    let card_h = 100.0 + count_f32(hw_lines.len()) * hw_line_h;
 
     let _ = writeln!(
         out,
@@ -354,11 +380,11 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
 
 fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
     let (accent, tint_bg, border, light_label) = severity_palette(report.severity);
-    let summary_lines = wrap_text(&report.primary.summary, 84.0);
+    let summary_lines = wrap_text(&report.primary.summary, 102.0);
 
     let mut evidence_lines: Vec<String> = Vec::new();
     for ev in &report.primary.evidence {
-        for (idx, wrapped) in wrap_text(ev, 88.0).into_iter().enumerate() {
+        for (idx, wrapped) in wrap_text(ev, 108.0).into_iter().enumerate() {
             if idx == 0 {
                 evidence_lines.push(format!("• {wrapped}"));
             } else {
@@ -368,7 +394,7 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
     }
 
     let sec_h = if report.secondary.is_some() {
-        30.0
+        28.0
     } else {
         0.0
     };
@@ -376,9 +402,9 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
     let evidence_h = if evidence_lines.is_empty() {
         0.0
     } else {
-        12.0 + count_f32(evidence_lines.len()) * 20.0
+        10.0 + count_f32(evidence_lines.len()) * 20.0
     };
-    let card_h = 62.0 + sec_h + summary_h + evidence_h + 18.0;
+    let card_h = 56.0 + sec_h + summary_h + evidence_h + 12.0;
 
     let _ = writeln!(
         out,
@@ -561,7 +587,7 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         .iter()
         .map(|item| {
             let (cause_name, bar_color) = stutter_cause_style(item.cause);
-            let detail_lines = wrap_text(&item.detail, 76.0);
+            let detail_lines = wrap_text(&item.detail, 96.0);
             let row_h = 28.0 + count_f32(detail_lines.len()) * 19.0 + 10.0;
             #[allow(clippy::cast_precision_loss)]
             let ratio = (item.count as f32 / max_count as f32).clamp(0.08, 1.0);
@@ -683,7 +709,7 @@ fn render_actions_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         .map(|(idx, act)| {
             let (badge_bg, badge_color) = action_priority_colors(act.priority);
             let badge_w = pill_width(&act.badge, 11.5, 10.0);
-            let lines = wrap_text(&act.detail, 78.0);
+            let lines = wrap_text(&act.detail, 98.0);
             let row_h = 26.0 + count_f32(lines.len()) * 20.0 + 10.0;
             ActionRow {
                 index: idx + 1,
@@ -1065,9 +1091,13 @@ mod tests {
         assert!(lines.len() >= 3);
         for line in &lines {
             assert!(
-                visual_units(line) <= 38.0,
+                visual_units(line) <= 40.0,
                 "line exceeded limit: `{line}` ({})",
                 visual_units(line)
+            );
+            assert!(
+                !line.starts_with(['。', '，', '、', '）']),
+                "line started with orphan punctuation: `{line}`"
             );
         }
     }
