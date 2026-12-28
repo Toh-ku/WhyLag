@@ -20,21 +20,26 @@
 ## 详细追踪
 
 ### Q01：`PresentMonService` 私有实例部署与系统已有服务共存策略
-- **当前假设**：安装包检测本机是否已运行兼容版本的 Intel `PresentMonService`，存在则复用，不存在则按需部署（或通过 `--control-pipe` / `--nsm-prefix` 拉起私有隔离实例）。
-- **待验证点**：
-  1. `PresentMonAPI2Loader.dll` 与不同小版本 `PresentMonService` 间的 ABI 向前/向后兼容边界；
-  2. 私有命名管道模式在标准权限进程 + 提权服务下的权限配置与卸载清理行为。
-- **关闭条件**：在 M1 原型中实测 `PresentMonAPI2Loader.dll` 动态连接并记录实测版本与启动参数。
+- **当前假设**：安装包检测本机是否已运行兼容版本的 Intel `PresentMonService`，存在则复用，不存在则按需部署（或通过 `--control-pipe` / `--shm-name-prefix` / `--etw-session-name` 拉起私有隔离实例）。
+- **Plan 005 真机实测进展（2026-12-28）**：
+  - 实测本机 `PresentMon SDK v2.6.1`（`PresentMonAPI2.dll` + `PresentMonService.exe`，`pmGetApiVersion` 实测返回 `3.4.0`）：在**非提权标准用户令牌**（仅具备 `Performance Log Users` 组 `S-1-5-32-559`，`BUILTIN\Administrators` 处于 Deny-only 状态）下，通过 `--control-pipe \\.\pipe\whylag_pm_ctrl_<pid>_rec --shm-name-prefix whylag_pm_shm_<pid>_rec --etw-session-name WhyLagPresentMonETW_<pid>_rec --disable-ipc-log` 成功拉起私有隔离实例并完成 `pmOpenSessionWithPipe` 握手、`pmGetIntrospectionRoot`、帧查询与动态 GPU 遥测查询，退出时 RAII `Drop` 干净回收子进程无残留；
+  - 实测受限令牌环境（无法创建带安全描述符的命名管道）时，`PresentMonService.exe` 的 `DuplexPipe::Make_` 报 `HRESULT 0x00000005`（拒绝访问）且不会主动退出进程，已在 `PrivatePresentMonService` 接入异步 `stderr` 监听实现快速识别并返回结构化 `CollectorError::PermissionDenied`。
+- **剩余待验证点**：
+  1. `PresentMonAPI2Loader.dll` 与系统已有不同小版本 `PresentMonService` 间的 ABI 向前/向后兼容边界（`--system-service` 模式）；
+  2. M3 安装包部署场景下的服务检测与卸载清理策略。
+- **关闭条件**：完成 `--system-service` 兼容性复核与 M3 安装包集成验证后关闭。
 
 ### Q02：精简版 Windows 缺失 PDH GPU 计数器时的 `D3DKMTQueryStatistics` 降级契约
 - **当前假设**：优先通过 PDH `\GPU Process Memory(*)\Dedicated Usage` / `Shared Usage` 读取目标游戏进程的专用与共享显存；若系统精简导致计数器不可用，降级为 `D3DKMTQueryStatistics`。
 - **Plan 004 真机实测进展（2026-12-27）**：
   - 在双显卡游戏本（`AMD Ryzen 9 7940HX` + `RTX 4060 Laptop GPU` + `AMD Radeon 610M`）上无需管理员权限即成功注册英文计数器 `\GPU Process Memory(*)`，并实测捕获目标 GPU 进程专用显存 `220.7 MiB`、共享显存 `13.5 MiB`；
   - PDH 实例名解析出的 `luid:0x00000000_0x00013C61` 与 `DXGI` `EnumAdapters1` 枚举的独显 `AdapterLuid` 精确 1:1 匹配；同时观察到双显卡 MUX 机型 `DXGI` 可能枚举出同一独显的两个不同 `LUID`，后续与 PresentMon `PCI Bus ID` 映射时需注意按 `LUID` 或 `PCI Bus ID` 去重绑定。
+- **Plan 005 真机实测进展（2026-12-28）**：
+  - 实测 `PresentMon v2.6.1` 在 `NVIDIA GeForce RTX 4060 Laptop GPU` 上返回 `PM_INTROSPECTION_DEVICE::pLuid == null`（仅暴露设备名称与 6 项 GPU 指标：温度 `50°C`、频率 `210 MHz`、功耗 `10.3 W`、`VRAM` 容量 `8188 MiB` / 已用 `2135 MiB` / 占比 `26.1%`）；
+  - 已在 `SessionRecorder` 落地“优先使用 `PresentMon` `pLuid`，缺失时按 `DXGI` 适配器名称反查绑定（同时覆盖 MUX 双 `LUID` 如 `0x00013C2D` 与 `0x00022932`）”的融合策略，成功将 L2 GPU 传感器与 L3 PDH WDDM 显存统一对齐到 `luid:0x00000000_0x00013C2D`。
 - **剩余待验证点**：
-  1. 与 PresentMon SDK v2 报告的 `PCI Bus ID` 的精确映射；
-  2. 精简系统缺失 PDH 计数器时 `D3DKMTQueryStatistics` 降级实现的准确度对比。
-- **关闭条件**：M1（Plan 005）完成 PresentMon 联调并确认降级路径后更新 [design_spec.md](./design_spec.md) 与 [ADR-0002](../adr/0002-windows-supplemental-collectors.md)。
+  1. 精简系统缺失 PDH 计数器时 `D3DKMTQueryStatistics` 降级实现的准确度对比。
+- **关闭条件**：完成 `D3DKMTQueryStatistics` 降级验证后更新 [design_spec.md](./design_spec.md) 与 [ADR-0002](../adr/0002-windows-supplemental-collectors.md)。
 
 ### Q03：帧生成（DLSS 3 / FSR 3 FG）场景下 `EffectiveFrameInterval` 的精确对齐公式
 - **当前假设**：开启帧生成时，流畅度（`Avg FPS` / `1% Low`）与卡顿检测统一使用 `msBetweenDisplayChange`，而 `GPU_Bound_Ratio` 需对齐原生渲染帧周期。
@@ -51,10 +56,11 @@
 ### Q05：Windows 开发与构建目标工具链确认（`windows-gnu` vs `windows-msvc`）
 - **当前现状**：当前本地已安装 `stable-x86_64-pc-windows-gnu`（Rust `1.101.0` + `gcc 13.2.0`）。
 - **Plan 004 真机实测进展（2026-12-27）**：
-  - `windows v0.61.3`（`DXGI`、`PDH`、`Registry`、`Ioctl`、`NtQuerySystemInformation`）与 `zstd-sys` 在 `stable-x86_64-pc-windows-gnu` 下**零错误、零警告编译链接并通过全部 36 项单测与真机探针**，M1 原生采集层无需强制依赖 MSVC；
-  - 若 Plan 005 采用 `libloading` 运行时动态加载 `PresentMonAPI2Loader.dll`，预期同样可兼容 `windows-gnu`。
+  - `windows v0.61.3`（`DXGI`、`PDH`、`Registry`、`Ioctl`、`NtQuerySystemInformation`）与 `zstd-sys` 在 `stable-x86_64-pc-windows-gnu` 下**零错误、零警告编译链接并通过全部 36 项单测与真机探针**，M1 原生采集层无需强制依赖 MSVC。
+- **Plan 005 真机实测进展（2026-12-28）**：
+  - `libloading v0.8.9` 在 `stable-x86_64-pc-windows-gnu` 下动态加载 Intel 官方 MSVC 编译的 `PresentMonAPI2.dll`（API `3.4.0`）并调用全套 `extern "C"` 接口（`pmGetApiVersion`、`pmOpenSessionWithPipe`、`pmGetIntrospectionRoot`、`pmRegisterFrameQuery`、`pmRegisterDynamicQuery`、`pmPollDynamicQuery`）**实测完全兼容、零 ABI 异常**，M1/M2 全链路可稳定使用 `windows-gnu`。
 - **剩余待验证点**：M3 引入 Tauri v2（`webview2-com-sys` 官方要求 MSVC）时是否统一要求开发者切换至 `x86_64-pc-windows-msvc` + Visual Studio C++ Build Tools。
-- **关闭条件**：Plan 005 完成 PresentMon 动态加载验证、M3 初始化 Tauri v2 前最终固化。
+- **关闭条件**：M3 初始化 Tauri v2 前最终固化。
 
 ### Q06：`whylag-render` 后端 PNG 长图中文字体选型与体积控制
 - **当前假设**：使用 `resvg` + 内置轻量开源中文字体子集渲染高清 PNG 长图。

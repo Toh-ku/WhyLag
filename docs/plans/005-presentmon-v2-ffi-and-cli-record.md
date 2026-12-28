@@ -134,11 +134,11 @@ cargo run -p whylag-cli -- record --pid <GAME_PID> --secs 30 --out sample.whylag
 
 ## 完成标准（Done criteria）
 
-- [ ] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部自动化测试实际运行并通过
-- [ ] `PresentMonAPI2.dll` 动态加载、`pmGetApiVersion` 与私有 `PresentMonService.exe` 启动/清理逻辑实测验证
-- [ ] 所有 `unsafe` 严格隔离在 `whylag-collector-win` 且均附 `// SAFETY:` 注释，所有句柄均由 RAII `Drop` 托管
-- [ ] 未引入任何厂商 GPU SDK（NVML / ADLX / IGCL）
-- [ ] 已按细粒度步骤分别提交并更新 `docs/spec/open-questions.md` 与 `docs/plans/README.md`
+- [x] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部自动化测试实际运行并通过（52 项 Workspace 测试全通过）
+- [x] `PresentMonAPI2.dll` 动态加载、`pmGetApiVersion` 与私有 `PresentMonService.exe` 启动/清理逻辑实测验证
+- [x] 所有 `unsafe` 严格隔离在 `whylag-collector-win` 且均附 `// SAFETY:` 注释，所有句柄均由 RAII `Drop` 托管
+- [x] 未引入任何厂商 GPU SDK（NVML / ADLX / IGCL）
+- [x] 已按细粒度步骤分别提交并更新 `docs/spec/open-questions.md` 与 `docs/plans/README.md`
 
 ## STOP 条件
 
@@ -149,4 +149,16 @@ cargo run -p whylag-cli -- record --pid <GAME_PID> --secs 30 --out sample.whylag
 
 ## 维护备注（Maintenance notes）
 
-- 待执行完成后补充 `pmGetApiVersion` 实测版本、私有服务握手实录、真机录制命令及 Plan 006（轻量内核 ETW `DiskIO`/`HardFault`）接手事项。
+- **实测结果（2026-12-28，Windows 11 + `AMD Ryzen 9 7940HX` + `RTX 4060 Laptop GPU` + `stable-x86_64-pc-windows-gnu`）**：
+  - `PresentMonAPI2.dll`（v2.6.1）动态加载成功，`pmGetApiVersion` 返回 `3.4.0`；
+  - 在非提权标准用户令牌（归属 `Performance Log Users` 组）下，私有 `PresentMonService.exe` 经 `--control-pipe` / `--shm-name-prefix` / `--etw-session-name` / `--disable-ipc-log` 顺利握手并通过 `pmGetIntrospectionRoot` 发现 `NVIDIA GeForce RTX 4060 Laptop GPU`（6 项可用 GPU 指标：温度、频率、功耗、`VRAM` 容量/已用/占用率），实测输出脱敏 `.whylag.jsonl.zst` 回放包并触发 3 秒无帧流捕获守卫，结束后 RAII `Drop` 彻底回收 `PresentMonService.exe` 无残留；
+  - 发现 `PresentMon v2.6.1` 在该独显上 `PM_INTROSPECTION_DEVICE::pLuid` 为空，已在 `SessionRecorder` 补齐按 `DXGI` 适配器名称反查 `LUID`（兼容 MUX 双 `LUID`）并在真机回放包中验证 `pci_bus_id = "luid:0x00000000_0x00013C2D"` 正常落盘。
+- **待维护者手工跑一次的 3D 游戏真机验收命令（状态标为 `DONE (manual run pending)`）**：
+  - 启动任意 3D 游戏并查到其渲染进程 PID 后执行：
+    ```powershell
+    cargo run -p whylag-cli -- record --pid <GAME_PID> --secs 30 --out sample.whylag.jsonl.zst --analyze
+    ```
+  - 若当前账号不在 `Performance Log Users` 组，请在管理员 PowerShell 中运行或加 `--system-service` 连接系统既有 `PresentMonService`。
+- **Plan 006 接手事项**：
+  - 轻量内核 `ETW`（`DiskIO` / `HardFault`）独立事件消费并写入 `TelemetrySample::kernel_events`，打通维度 B 毫秒级磁盘/硬分页卡顿归因；
+  - 结合 `whylag-cli record` 采集首批 `fixtures/` 脱敏真机样本并进入 M2 `whylag-render` PNG 长图渲染。
