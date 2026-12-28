@@ -10,6 +10,9 @@ use std::num::NonZeroU64;
 
 use whylag_schema::{KernelStutterEvent, QpcTick, sanitize_process_name};
 
+#[cfg(not(windows))]
+use crate::error::CollectorError;
+
 /// `ETW` provider GUID for Windows kernel `DiskIo` (`{3D6FA8D4-FE05-11D0-9DDA-00C04FD7BA7C}`).
 pub const KERNEL_DISK_IO_GUID_BYTES: (u32, u16, u16, [u8; 8]) = (
     0x3D6F_A8D4,
@@ -362,6 +365,540 @@ fn read_u64_le(buf: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_le_bytes(bytes))
 }
 
+#[cfg(windows)]
+mod win_impl {
+    use std::collections::HashMap;
+    use std::ffi::{OsStr, c_void};
+    use std::num::NonZeroU64;
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::{self, Receiver, SyncSender};
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
+
+    use whylag_schema::QpcTick;
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE,
+    };
+    use windows::Win32::System::Diagnostics::Etw::{
+        CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_HEADER_FLAG_64_BIT_HEADER,
+        EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG_DISK_IO,
+        EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
+        EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, OpenTraceW,
+        PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE,
+        ProcessTrace, StartTraceW, WNODE_FLAG_TRACED_GUID,
+    };
+    use windows::Win32::System::Threading::{
+        GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::core::{GUID, PCWSTR, PWSTR};
+
+    use super::{
+        EtwEventAggregator, EtwFilterConfig, INVALID_ETW_PID, KERNEL_DISK_IO_GUID_BYTES,
+        KERNEL_PAGE_FAULT_GUID_BYTES, OPCODE_DISK_IO_READ, OPCODE_DISK_IO_WRITE,
+        OPCODE_PAGE_FAULT_HARD_FAULT, TimestampedKernelEvent, decode_disk_io_payload,
+        decode_hard_fault_payload,
+    };
+    use crate::error::CollectorError;
+    use crate::process::snapshot_process_names;
+
+    const CHANNEL_CAPACITY: usize = 8192;
+    const NAME_CACHE_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+    const INVALID_PROCESSTRACE_HANDLE_VALUE: u64 = u64::MAX;
+
+    static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    const fn make_guid(parts: (u32, u16, u16, [u8; 8])) -> GUID {
+        GUID::from_values(parts.0, parts.1, parts.2, parts.3)
+    }
+
+    const DISK_IO_GUID: GUID = make_guid(KERNEL_DISK_IO_GUID_BYTES);
+    const PAGE_FAULT_GUID: GUID = make_guid(KERNEL_PAGE_FAULT_GUID_BYTES);
+
+    struct EtwPropertiesBuffer {
+        // 8-byte aligned backing storage holding `EVENT_TRACE_PROPERTIES` + trailing logger name.
+        words: Vec<u64>,
+    }
+
+    impl EtwPropertiesBuffer {
+        fn new(session_name_wide_len: usize) -> Self {
+            let header_bytes = std::mem::size_of::<EVENT_TRACE_PROPERTIES>();
+            let name_bytes =
+                (session_name_wide_len + 32).saturating_mul(std::mem::size_of::<u16>());
+            let total_bytes = header_bytes
+                .saturating_add(name_bytes)
+                .max(header_bytes + 512);
+            let words = vec![0u64; total_bytes.div_ceil(std::mem::size_of::<u64>())];
+            let mut buf = Self { words };
+
+            let byte_len = buf.byte_len();
+            let props = buf.as_mut_props();
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                props.Wnode.BufferSize = byte_len as u32;
+                props.LoggerNameOffset = header_bytes as u32;
+            }
+            buf
+        }
+
+        fn for_system_logger(session_name_wide_len: usize) -> Self {
+            let mut buf = Self::new(session_name_wide_len);
+            let props = buf.as_mut_props();
+            props.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+            // ClientContext = 1 selects QueryPerformanceCounter (QPC) timestamps.
+            props.Wnode.ClientContext = 1;
+            props.LogFileMode = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_SYSTEM_LOGGER_MODE;
+            props.EnableFlags = EVENT_TRACE_FLAG_DISK_IO | EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS;
+            props.BufferSize = 64;
+            props.MinimumBuffers = 4;
+            props.MaximumBuffers = 16;
+            props.FlushTimer = 1;
+            buf
+        }
+
+        fn byte_len(&self) -> usize {
+            self.words.len() * std::mem::size_of::<u64>()
+        }
+
+        #[allow(unsafe_code)]
+        fn as_mut_props(&mut self) -> &mut EVENT_TRACE_PROPERTIES {
+            // SAFETY: `self.words` is 8-byte aligned and larger than `size_of::<EVENT_TRACE_PROPERTIES>()`,
+            // initialized to zeroes, which is a valid bit pattern for `EVENT_TRACE_PROPERTIES`.
+            unsafe { &mut *self.words.as_mut_ptr().cast::<EVENT_TRACE_PROPERTIES>() }
+        }
+
+        fn as_mut_ptr(&mut self) -> *mut EVENT_TRACE_PROPERTIES {
+            self.words.as_mut_ptr().cast::<EVENT_TRACE_PROPERTIES>()
+        }
+    }
+
+    struct ProcessNameCache {
+        pid_to_name: HashMap<u32, String>,
+        tid_to_pid: HashMap<u32, u32>,
+        last_refresh: Instant,
+    }
+
+    impl ProcessNameCache {
+        fn new() -> Self {
+            Self {
+                pid_to_name: snapshot_process_names(),
+                tid_to_pid: HashMap::new(),
+                last_refresh: Instant::now(),
+            }
+        }
+
+        fn maybe_refresh(&mut self) {
+            if self.last_refresh.elapsed() >= NAME_CACHE_REFRESH_INTERVAL {
+                self.pid_to_name = snapshot_process_names();
+                if self.tid_to_pid.len() > 4096 {
+                    self.tid_to_pid.clear();
+                }
+                self.last_refresh = Instant::now();
+            }
+        }
+
+        fn resolve_tid_to_pid(&mut self, tid: u32) -> Option<u32> {
+            if tid == 0 || tid == INVALID_ETW_PID {
+                return None;
+            }
+            if let Some(&pid) = self.tid_to_pid.get(&tid) {
+                return (pid != 0).then_some(pid);
+            }
+            let pid = query_pid_of_thread(tid).unwrap_or(0);
+            if self.tid_to_pid.len() < 8192 {
+                self.tid_to_pid.insert(tid, pid);
+            }
+            (pid != 0).then_some(pid)
+        }
+
+        fn resolve_name(&mut self, pid: Option<u32>) -> &str {
+            let Some(pid) = pid else {
+                return "unknown";
+            };
+            if pid == 0 {
+                return "System Idle";
+            }
+            if pid == 4 {
+                return "System";
+            }
+            if !self.pid_to_name.contains_key(&pid) {
+                self.maybe_refresh();
+            }
+            self.pid_to_name.get(&pid).map_or("unknown", String::as_str)
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn query_pid_of_thread(tid: u32) -> Option<u32> {
+        struct OwnedThread(HANDLE);
+        impl Drop for OwnedThread {
+            fn drop(&mut self) {
+                if !self.0.is_invalid() {
+                    // SAFETY: Handle is uniquely owned and closed once on drop.
+                    let _ = unsafe { CloseHandle(self.0) };
+                }
+            }
+        }
+
+        // SAFETY: Opening a thread with `THREAD_QUERY_LIMITED_INFORMATION` is read-only.
+        let handle = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, tid) }.ok()?;
+        let owned = OwnedThread(handle);
+        // SAFETY: `owned.0` is a valid open thread handle.
+        let pid = unsafe { GetProcessIdOfThread(owned.0) };
+        (pid != 0).then_some(pid)
+    }
+
+    struct ConsumerContext {
+        aggregator: EtwEventAggregator,
+        names: ProcessNameCache,
+        tx: SyncSender<TimestampedKernelEvent>,
+    }
+
+    impl ConsumerContext {
+        fn handle_record(&mut self, record: &EVENT_RECORD) {
+            self.names.maybe_refresh();
+
+            let provider = record.EventHeader.ProviderId;
+            let opcode = record.EventHeader.EventDescriptor.Opcode;
+            let is_disk_io = provider == DISK_IO_GUID
+                && (opcode == OPCODE_DISK_IO_READ || opcode == OPCODE_DISK_IO_WRITE);
+            let is_hard_fault =
+                provider == PAGE_FAULT_GUID && opcode == OPCODE_PAGE_FAULT_HARD_FAULT;
+
+            if !is_disk_io && !is_hard_fault {
+                return;
+            }
+
+            if record.UserData.is_null() || record.UserDataLength == 0 {
+                return;
+            }
+            let Ok(raw_qpc) = u64::try_from(record.EventHeader.TimeStamp) else {
+                return;
+            };
+            let qpc_tick = QpcTick::new(raw_qpc);
+
+            #[allow(clippy::cast_possible_truncation)]
+            let is_64bit =
+                (record.EventHeader.Flags & (EVENT_HEADER_FLAG_64_BIT_HEADER as u16)) != 0;
+            let pointer_size = if is_64bit { 8 } else { 4 };
+
+            // SAFETY: Checked `UserData` is non-null and `UserDataLength > 0` for the callback slice.
+            #[allow(unsafe_code)]
+            let user_data = unsafe {
+                std::slice::from_raw_parts(
+                    record.UserData.cast::<u8>(),
+                    usize::from(record.UserDataLength),
+                )
+            };
+
+            let header_pid = (record.EventHeader.ProcessId != INVALID_ETW_PID)
+                .then_some(record.EventHeader.ProcessId);
+
+            if is_disk_io {
+                let Some(decoded) = decode_disk_io_payload(user_data, pointer_size) else {
+                    return;
+                };
+                let pid = header_pid.or_else(|| {
+                    decoded
+                        .issuing_thread_id
+                        .and_then(|tid| self.names.resolve_tid_to_pid(tid))
+                });
+                let proc_name = self.names.resolve_name(pid).to_owned();
+                if let Some(ev) = self
+                    .aggregator
+                    .ingest_disk_io(qpc_tick, pid, &proc_name, decoded)
+                {
+                    let _ = self.tx.try_send(ev);
+                }
+            } else if is_hard_fault {
+                let Some(decoded) = decode_hard_fault_payload(user_data, pointer_size) else {
+                    return;
+                };
+                let pid = header_pid.or_else(|| self.names.resolve_tid_to_pid(decoded.thread_id));
+                let proc_name = self.names.resolve_name(pid).to_owned();
+                if let Some(ev) = self.aggregator.ingest_hard_fault(qpc_tick, pid, &proc_name) {
+                    let _ = self.tx.try_send(ev);
+                }
+                for expired in self.aggregator.flush_expired(qpc_tick) {
+                    let _ = self.tx.try_send(expired);
+                }
+            }
+        }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn etw_event_record_callback(record: *mut EVENT_RECORD) {
+        if record.is_null() {
+            return;
+        }
+        // SAFETY: ETW passes a valid `EVENT_RECORD` pointer for the duration of the callback.
+        let rec = unsafe { &*record };
+        if rec.UserContext.is_null() {
+            return;
+        }
+        // SAFETY: `UserContext` points to our consumer-thread-owned `ConsumerContext` which
+        // remains alive until `ProcessTrace` returns; ETW invokes callbacks serially on the
+        // `ProcessTrace` thread.
+        let ctx = unsafe { &mut *rec.UserContext.cast::<ConsumerContext>() };
+        ctx.handle_record(rec);
+    }
+
+    /// RAII lightweight Windows kernel `ETW` session subscribing exclusively to `DiskIO` and
+    /// `HardFault` events with `QPC` timestamps.
+    ///
+    /// Automatically stops the isolated named ETW session and joins the background consumer
+    /// thread on [`Drop`].
+    pub struct KernelEtwCollector {
+        session_name: String,
+        session_name_wide: Vec<u16>,
+        rx: Receiver<TimestampedKernelEvent>,
+        thread: Option<JoinHandle<()>>,
+        stopped: bool,
+    }
+
+    impl KernelEtwCollector {
+        /// Starts an isolated named `EVENT_TRACE_SYSTEM_LOGGER_MODE` kernel session (`DiskIO` +
+        /// `HardFault`) for `target_pid`.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`CollectorError::PermissionDenied`] when the current token lacks privileges to
+        /// start a kernel system logger (typically requires Administrator), or
+        /// [`CollectorError::Win32`] on other `ETW` errors.
+        #[allow(unsafe_code)]
+        pub fn start(
+            target_pid: u32,
+            qpc_frequency_hz: NonZeroU64,
+            filter: EtwFilterConfig,
+        ) -> Result<Self, CollectorError> {
+            let seq = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
+            let session_name = format!("WhyLagKernelETW_{}_{seq}", std::process::id());
+            let session_name_wide: Vec<u16> = OsStr::new(&session_name)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+
+            let mut props_buf = EtwPropertiesBuffer::for_system_logger(session_name_wide.len());
+            let mut session_handle = CONTROLTRACE_HANDLE::default();
+
+            // SAFETY: `session_handle` is a valid out-pointer, `session_name_wide` is null-terminated
+            // UTF-16, and `props_buf` is 8-byte aligned with `Wnode.BufferSize` initialized.
+            let mut status = unsafe {
+                StartTraceW(
+                    &raw mut session_handle,
+                    PCWSTR::from_raw(session_name_wide.as_ptr()),
+                    props_buf.as_mut_ptr(),
+                )
+            };
+
+            if status == ERROR_ALREADY_EXISTS {
+                stop_session_by_name(&session_name_wide);
+                props_buf = EtwPropertiesBuffer::for_system_logger(session_name_wide.len());
+                // SAFETY: Retrying after stopping any stale session with the same isolated name.
+                status = unsafe {
+                    StartTraceW(
+                        &raw mut session_handle,
+                        PCWSTR::from_raw(session_name_wide.as_ptr()),
+                        props_buf.as_mut_ptr(),
+                    )
+                };
+            }
+
+            if status == ERROR_ACCESS_DENIED {
+                return Err(CollectorError::PermissionDenied {
+                    context: "Windows Kernel ETW (DiskIO/HardFault)",
+                    detail: "StartTraceW returned ERROR_ACCESS_DENIED; kernel DiskIO/HardFault ETW requires an Administrator terminal.".to_owned(),
+                });
+            }
+            if status != ERROR_SUCCESS {
+                return Err(CollectorError::Win32 {
+                    api: "StartTraceW",
+                    message: format!("WIN32_ERROR({})", status.0),
+                });
+            }
+
+            let (tx, rx) = mpsc::sync_channel::<TimestampedKernelEvent>(CHANNEL_CAPACITY);
+            let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), CollectorError>>(1);
+
+            let mut thread_name_wide = session_name_wide.clone();
+            let thread = thread::Builder::new()
+                .name("whylag-kernel-etw".to_owned())
+                .spawn(move || {
+                    let mut ctx = Box::new(ConsumerContext {
+                        aggregator: EtwEventAggregator::new(target_pid, qpc_frequency_hz, filter),
+                        names: ProcessNameCache::new(),
+                        tx,
+                    });
+
+                    let mut logfile = EVENT_TRACE_LOGFILEW {
+                        LoggerName: PWSTR::from_raw(thread_name_wide.as_mut_ptr()),
+                        Context: (&raw mut *ctx).cast::<c_void>(),
+                        ..Default::default()
+                    };
+                    logfile.Anonymous1.ProcessTraceMode =
+                        PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+                    logfile.Anonymous2.EventRecordCallback = Some(etw_event_record_callback);
+
+                    // SAFETY: `logfile` references `thread_name_wide` and `ctx`, both owned by
+                    // this thread and kept alive until after `ProcessTrace` and `CloseTrace`.
+                    let trace_handle = unsafe { OpenTraceW(&raw mut logfile) };
+                    if trace_handle.Value == INVALID_PROCESSTRACE_HANDLE_VALUE {
+                        let _ = ready_tx.send(Err(CollectorError::Win32 {
+                            api: "OpenTraceW",
+                            message: "OpenTraceW returned INVALID_PROCESSTRACE_HANDLE".to_owned(),
+                        }));
+                        return;
+                    }
+
+                    let _ = ready_tx.send(Ok(()));
+
+                    let handles = [trace_handle];
+                    // SAFETY: `trace_handle` is a valid real-time trace handle from `OpenTraceW`;
+                    // `ctx` remains pinned on the heap for all callbacks during `ProcessTrace`.
+                    let _ = unsafe { ProcessTrace(&handles, None, None) };
+
+                    // Flush any buffered HardFault buckets before exiting.
+                    for ev in ctx.aggregator.flush_all() {
+                        let _ = ctx.tx.try_send(ev);
+                    }
+
+                    // SAFETY: `trace_handle` was opened by `OpenTraceW` and closed once here.
+                    let _ = unsafe { CloseTrace(trace_handle) };
+                })
+                .map_err(|e| {
+                    stop_session_by_name(&session_name_wide);
+                    CollectorError::Io(e)
+                })?;
+
+            match ready_rx.recv_timeout(Duration::from_secs(3)) {
+                Ok(Ok(())) => Ok(Self {
+                    session_name,
+                    session_name_wide,
+                    rx,
+                    thread: Some(thread),
+                    stopped: false,
+                }),
+                Ok(Err(err)) => {
+                    stop_session_by_name(&session_name_wide);
+                    let _ = thread.join();
+                    Err(err)
+                }
+                Err(_) => {
+                    stop_session_by_name(&session_name_wide);
+                    let _ = thread.join();
+                    Err(CollectorError::Win32 {
+                        api: "OpenTraceW",
+                        message: "timed out waiting for ETW consumer thread to open trace"
+                            .to_owned(),
+                    })
+                }
+            }
+        }
+
+        /// Returns the isolated Windows `ETW` session name managed by this collector.
+        #[must_use]
+        pub fn session_name(&self) -> &str {
+            &self.session_name
+        }
+
+        /// Non-blockingly drains all queued [`TimestampedKernelEvent`] records captured so far.
+        #[must_use]
+        pub fn drain_events(&self) -> Vec<TimestampedKernelEvent> {
+            let mut out = Vec::new();
+            while let Ok(ev) = self.rx.try_recv() {
+                out.push(ev);
+            }
+            out
+        }
+
+        /// Stops the kernel `ETW` session, joins the consumer thread to flush remaining
+        /// `HardFault` buckets, and returns all remaining queued events.
+        #[must_use]
+        pub fn stop_and_drain(mut self) -> Vec<TimestampedKernelEvent> {
+            self.stop_internal();
+            self.drain_events()
+        }
+
+        fn stop_internal(&mut self) {
+            if self.stopped {
+                return;
+            }
+            self.stopped = true;
+            stop_session_by_name(&self.session_name_wide);
+            if let Some(handle) = self.thread.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    impl Drop for KernelEtwCollector {
+        fn drop(&mut self) {
+            self.stop_internal();
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn stop_session_by_name(session_name_wide: &[u16]) {
+        let mut props_buf = EtwPropertiesBuffer::new(session_name_wide.len());
+        // SAFETY: `session_name_wide` is null-terminated UTF-16 and `props_buf` is valid writable
+        // storage sized for `EVENT_TRACE_PROPERTIES` plus the logger name.
+        let _ = unsafe {
+            ControlTraceW(
+                CONTROLTRACE_HANDLE::default(),
+                PCWSTR::from_raw(session_name_wide.as_ptr()),
+                props_buf.as_mut_ptr(),
+                EVENT_TRACE_CONTROL_STOP,
+            )
+        };
+    }
+
+    #[allow(dead_code)]
+    const fn _assert_handle_size() {
+        let _ = std::mem::size_of::<PROCESSTRACE_HANDLE>();
+    }
+}
+
+#[cfg(windows)]
+pub use win_impl::KernelEtwCollector;
+
+/// Non-Windows stub for [`KernelEtwCollector`].
+#[cfg(not(windows))]
+pub struct KernelEtwCollector;
+
+#[cfg(not(windows))]
+impl KernelEtwCollector {
+    /// Unsupported on non-Windows targets.
+    ///
+    /// # Errors
+    ///
+    /// Always returns [`CollectorError::UnsupportedPlatform`].
+    pub fn start(
+        _target_pid: u32,
+        _qpc_frequency_hz: NonZeroU64,
+        _filter: EtwFilterConfig,
+    ) -> Result<Self, CollectorError> {
+        Err(CollectorError::UnsupportedPlatform)
+    }
+
+    /// Always returns an empty slice on non-Windows targets.
+    #[must_use]
+    pub const fn session_name(&self) -> &'static str {
+        ""
+    }
+
+    /// Always returns an empty vector on non-Windows targets.
+    #[must_use]
+    pub fn drain_events(&self) -> Vec<TimestampedKernelEvent> {
+        Vec::new()
+    }
+
+    /// Always returns an empty vector on non-Windows targets.
+    #[must_use]
+    pub fn stop_and_drain(self) -> Vec<TimestampedKernelEvent> {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use whylag_schema::{TelemetrySample, validate_telemetry};
@@ -517,5 +1054,42 @@ mod tests {
                 process_name: "game.exe".to_owned(),
             }
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn live_kernel_etw_collector_starts_cleanly_or_reports_permission_denied() {
+        use crate::error::CollectorError;
+        use crate::qpc::QpcClock;
+
+        let clock = QpcClock::new().expect("QPC clock");
+        match KernelEtwCollector::start(
+            std::process::id(),
+            clock.frequency_hz(),
+            EtwFilterConfig::default(),
+        ) {
+            Ok(collector) => {
+                assert!(collector.session_name().starts_with("WhyLagKernelETW_"));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let events = collector.stop_and_drain();
+                for ev in events {
+                    let sample = TelemetrySample {
+                        qpc_tick: ev.qpc_tick,
+                        gpu: None,
+                        cpu: None,
+                        memory: None,
+                        background_spikes: Vec::new(),
+                        kernel_events: vec![ev.event],
+                    };
+                    assert!(validate_telemetry(&sample).is_ok());
+                }
+            }
+            Err(CollectorError::PermissionDenied { .. }) => {
+                // Expected in non-elevated terminals (Administrator required for system logger).
+            }
+            Err(other) => {
+                panic!("unexpected KernelEtwCollector error: {other}");
+            }
+        }
     }
 }

@@ -15,7 +15,7 @@ pub mod recorder;
 pub mod supplemental;
 
 pub use error::CollectorError;
-pub use etw::{EtwEventAggregator, EtwFilterConfig, TimestampedKernelEvent};
+pub use etw::{EtwEventAggregator, EtwFilterConfig, KernelEtwCollector, TimestampedKernelEvent};
 pub use hardware::probe_hardware;
 pub use pdh::{PdhCollector, PdhSample, effective_cpu_freq_mhz, parse_gpu_process_instance};
 pub use presentmon::{
