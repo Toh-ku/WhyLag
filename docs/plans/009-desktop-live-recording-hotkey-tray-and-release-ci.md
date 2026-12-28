@@ -119,11 +119,11 @@ target\debug\whylag-desktop.exe --smoke-test
 
 ## 完成标准（Done criteria）
 
-- [ ] `whylag-collector-win` 全局热键严格使用 `RegisterHotKey`（零键盘钩子），且全部 `unsafe` 配有 `// SAFETY:` 注释
-- [ ] `apps/whylag-desktop` 保持零 `unsafe`，托盘驻留、实时录制状态机、3 秒守卫与自动弹出报告完整打通
-- [ ] `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 就位，保留 `windows-msvc` Release 打包与 Linux 平台无关红线校验
-- [ ] 全套 Cargo 检查（`fmt` / `check` / `clippy -D warnings` / `test`）、前端 `typecheck` / `build` 与真机 `--smoke-test` 全部通过
-- [ ] 已按步骤原子提交并更新 `docs/plans/README.md`
+- [x] `whylag-collector-win` 全局热键严格使用 `RegisterHotKey`（零键盘钩子），且全部 `unsafe` 配有 `// SAFETY:` 注释
+- [x] `apps/whylag-desktop` 保持零 `unsafe`，托盘驻留、实时录制状态机、3 秒守卫与自动弹出报告完整打通
+- [x] `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 就位，保留 `windows-msvc` Release 打包与 Linux 平台无关红线校验
+- [x] 全套 Cargo 检查（`fmt` / `check` / `clippy -D warnings` / `test`：77 项测试全通过）、前端 `typecheck` / `build` 与真机 `--smoke-test` 全部通过
+- [x] 已按步骤原子提交并更新 `docs/plans/README.md`
 
 ## STOP 条件
 
@@ -133,4 +133,11 @@ target\debug\whylag-desktop.exe --smoke-test
 
 ## 维护备注（Maintenance notes）
 
-- 待执行完成后补充 `tray-icon` 与 `RegisterHotKey` 在 `windows-gnu` 上的实测表现、实时录制验收提示以及 v0.1 公测前待补的真机样本事项。
+- **实测结果（2026-12-28，Windows 11 + `stable-x86_64-pc-windows-gnu`）**：
+  - `tauri` 启用内置 `tray-icon` 特性（`tray-icon v0.27.0`）在 `windows-gnu` 下零警告编过；
+  - `GlobalHotkeyListener` 严格使用 Win32 `RegisterHotKey` / `UnregisterHotKey`，并在受限沙箱令牌下将 `E_ACCESSDENIED (0x80070005)` 结构化映射为 `CollectorError::PermissionDenied`；
+  - `cargo build -p whylag-desktop --features custom-protocol` 构建产物实机运行 `target\debug\whylag-desktop.exe --smoke-test` 通过，输出 `WHYLAG_DESKTOP_SMOKE_OK: overview=15583MiB;history=0;fixtures=2;rec=idle`（退出码 `0`）；
+  - 全 Workspace 77 项测试零警告通过，前端产物体积 `253.37 kB`（gzip `78.90 kB`）。
+- **手工真机联调提示**：
+  - 可在普通 Windows 桌面终端执行 `cargo run -p whylag-desktop --features custom-protocol`，点击【准备录制】切入任意 3D 游戏按 `F9` 开录并听“滴”声确认，1~3 分钟后再按 `F9` 验证自动回弹报告卡与一键导出 2x PNG 长图；
+  - 后续可按真实玩家场景继续补充 `fixtures/` 样本推进 `Q03`/`Q04` 阈值校准，并在发布首个 `v0.1.0` Tag 时触发 `.github/workflows/release.yml`（`windows-msvc`）验证官方 NSIS/MSI 安装包构建。
