@@ -385,8 +385,9 @@ mod win_impl {
         EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG_DISK_IO,
         EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
         EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, OpenTraceW,
-        PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE,
-        ProcessTrace, StartTraceW, WNODE_FLAG_TRACED_GUID,
+        PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_RAW_TIMESTAMP,
+        PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
+        WNODE_FLAG_TRACED_GUID,
     };
     use windows::Win32::System::Threading::{
         GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
@@ -720,50 +721,18 @@ mod win_impl {
             let (tx, rx) = mpsc::sync_channel::<TimestampedKernelEvent>(CHANNEL_CAPACITY);
             let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), CollectorError>>(1);
 
-            let mut thread_name_wide = session_name_wide.clone();
+            let thread_name_wide = session_name_wide.clone();
             let thread = thread::Builder::new()
                 .name("whylag-kernel-etw".to_owned())
                 .spawn(move || {
-                    let mut ctx = Box::new(ConsumerContext {
-                        aggregator: EtwEventAggregator::new(target_pid, qpc_frequency_hz, filter),
-                        names: ProcessNameCache::new(),
+                    run_etw_consumer_loop(
+                        thread_name_wide,
+                        target_pid,
+                        qpc_frequency_hz,
+                        filter,
                         tx,
-                    });
-
-                    let mut logfile = EVENT_TRACE_LOGFILEW {
-                        LoggerName: PWSTR::from_raw(thread_name_wide.as_mut_ptr()),
-                        Context: (&raw mut *ctx).cast::<c_void>(),
-                        ..Default::default()
-                    };
-                    logfile.Anonymous1.ProcessTraceMode =
-                        PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-                    logfile.Anonymous2.EventRecordCallback = Some(etw_event_record_callback);
-
-                    // SAFETY: `logfile` references `thread_name_wide` and `ctx`, both owned by
-                    // this thread and kept alive until after `ProcessTrace` and `CloseTrace`.
-                    let trace_handle = unsafe { OpenTraceW(&raw mut logfile) };
-                    if trace_handle.Value == INVALID_PROCESSTRACE_HANDLE_VALUE {
-                        let _ = ready_tx.send(Err(CollectorError::Win32 {
-                            api: "OpenTraceW",
-                            message: "OpenTraceW returned INVALID_PROCESSTRACE_HANDLE".to_owned(),
-                        }));
-                        return;
-                    }
-
-                    let _ = ready_tx.send(Ok(()));
-
-                    let handles = [trace_handle];
-                    // SAFETY: `trace_handle` is a valid real-time trace handle from `OpenTraceW`;
-                    // `ctx` remains pinned on the heap for all callbacks during `ProcessTrace`.
-                    let _ = unsafe { ProcessTrace(&handles, None, None) };
-
-                    // Flush any buffered HardFault buckets before exiting.
-                    for ev in ctx.aggregator.flush_all() {
-                        let _ = ctx.tx.try_send(ev);
-                    }
-
-                    // SAFETY: `trace_handle` was opened by `OpenTraceW` and closed once here.
-                    let _ = unsafe { CloseTrace(trace_handle) };
+                        &ready_tx,
+                    );
                 })
                 .map_err(|e| {
                     stop_session_by_name(&session_name_wide);
@@ -835,6 +804,60 @@ mod win_impl {
         fn drop(&mut self) {
             self.stop_internal();
         }
+    }
+
+    #[allow(unsafe_code)]
+    fn run_etw_consumer_loop(
+        mut session_name_wide: Vec<u16>,
+        target_pid: u32,
+        qpc_frequency_hz: NonZeroU64,
+        filter: EtwFilterConfig,
+        tx: SyncSender<TimestampedKernelEvent>,
+        ready_tx: &SyncSender<Result<(), CollectorError>>,
+    ) {
+        let mut ctx = Box::new(ConsumerContext {
+            aggregator: EtwEventAggregator::new(target_pid, qpc_frequency_hz, filter),
+            names: ProcessNameCache::new(),
+            tx,
+        });
+
+        let mut logfile = EVENT_TRACE_LOGFILEW {
+            LoggerName: PWSTR::from_raw(session_name_wide.as_mut_ptr()),
+            Context: (&raw mut *ctx).cast::<c_void>(),
+            ..Default::default()
+        };
+        // PROCESS_TRACE_MODE_RAW_TIMESTAMP preserves raw QPC ticks (`ClientContext = 1`)
+        // instead of letting ProcessTrace convert EventHeader.TimeStamp into 1601 FILETIME.
+        logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME
+            | PROCESS_TRACE_MODE_EVENT_RECORD
+            | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
+        logfile.Anonymous2.EventRecordCallback = Some(etw_event_record_callback);
+
+        // SAFETY: `logfile` references `session_name_wide` and `ctx`, both owned by this thread
+        // and kept alive until after `ProcessTrace` and `CloseTrace`.
+        let trace_handle = unsafe { OpenTraceW(&raw mut logfile) };
+        if trace_handle.Value == INVALID_PROCESSTRACE_HANDLE_VALUE {
+            let _ = ready_tx.send(Err(CollectorError::Win32 {
+                api: "OpenTraceW",
+                message: "OpenTraceW returned INVALID_PROCESSTRACE_HANDLE".to_owned(),
+            }));
+            return;
+        }
+
+        let _ = ready_tx.send(Ok(()));
+
+        let handles = [trace_handle];
+        // SAFETY: `trace_handle` is a valid real-time trace handle from `OpenTraceW`;
+        // `ctx` remains pinned on the heap for all callbacks during `ProcessTrace`.
+        let _ = unsafe { ProcessTrace(&handles, None, None) };
+
+        // Flush any buffered HardFault buckets before exiting.
+        for ev in ctx.aggregator.flush_all() {
+            let _ = ctx.tx.try_send(ev);
+        }
+
+        // SAFETY: `trace_handle` was opened by `OpenTraceW` and closed once here.
+        let _ = unsafe { CloseTrace(trace_handle) };
     }
 
     #[allow(unsafe_code)]
@@ -1070,9 +1093,19 @@ mod tests {
         ) {
             Ok(collector) => {
                 assert!(collector.session_name().starts_with("WhyLagKernelETW_"));
+                let t_before = clock.now().expect("qpc before").raw();
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 let events = collector.stop_and_drain();
+                let t_after = clock.now().expect("qpc after").raw();
+                let margin = clock.frequency_hz().get().saturating_mul(5);
                 for ev in events {
+                    // Guard against FILETIME (1601 epoch) mismatch: timestamps must live in QPC domain.
+                    assert!(
+                        ev.qpc_tick.raw() >= t_before.saturating_sub(margin)
+                            && ev.qpc_tick.raw() <= t_after.saturating_add(margin),
+                        "ETW event timestamp {} outside live QPC range [{t_before}, {t_after}]",
+                        ev.qpc_tick.raw()
+                    );
                     let sample = TelemetrySample {
                         qpc_tick: ev.qpc_tick,
                         gpu: None,
