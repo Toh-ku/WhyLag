@@ -5,6 +5,8 @@
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
+#[cfg(not(windows))]
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use whylag_schema::{GpuTelemetry, QpcTick, TargetProcessInfo, TelemetrySample};
@@ -339,6 +341,7 @@ mod win_impl {
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -375,9 +378,29 @@ mod win_impl {
         ///
         /// Returns [`CollectorError`] if loading the `PresentMon` `DLL`, connecting to the service,
         /// probing host hardware, or writing the trace archive fails.
-        #[allow(clippy::too_many_lines)]
         pub fn record<F>(
             config: &RecordConfig,
+            on_progress: F,
+        ) -> Result<RecordSummary, CollectorError>
+        where
+            F: FnMut(RecordProgress),
+        {
+            let never_stop = AtomicBool::new(false);
+            Self::record_until(config, &never_stop, on_progress)
+        }
+
+        /// Runs a capture session until either `config.duration` elapses or `stop_flag` becomes
+        /// `true` (e.g. when the user presses the global `F9` stop hotkey), streaming validated,
+        /// sanitized records into `config.output_path`.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`CollectorError`] if loading the `PresentMon` `DLL`, connecting to the service,
+        /// probing host hardware, or writing the trace archive fails.
+        #[allow(clippy::too_many_lines)]
+        pub fn record_until<F>(
+            config: &RecordConfig,
+            stop_flag: &AtomicBool,
             mut on_progress: F,
         ) -> Result<RecordSummary, CollectorError>
         where
@@ -486,7 +509,7 @@ mod win_impl {
                 .checked_sub(config.gpu_poll_interval)
                 .unwrap_or_else(Instant::now);
 
-            while start_instant.elapsed() < config.duration {
+            while start_instant.elapsed() < config.duration && !stop_flag.load(Ordering::Relaxed) {
                 let now_qpc = clock.now()?;
 
                 // 1. Drain L1 frame stream (~20 Hz cadence to prevent ring overflow).
@@ -580,7 +603,7 @@ mod win_impl {
                 }
 
                 let remaining = config.duration.saturating_sub(start_instant.elapsed());
-                if remaining.is_zero() {
+                if remaining.is_zero() || stop_flag.load(Ordering::Relaxed) {
                     break;
                 }
                 thread::sleep(remaining.min(Duration::from_millis(50)));
@@ -816,6 +839,31 @@ mod win_impl {
         (None, fallback_name)
     }
 
+    /// Returns `(pid, sanitized_process_basename)` for the currently focused foreground window.
+    ///
+    /// Returns `None` if no foreground window exists or its process ID is `0`.
+    #[must_use]
+    #[allow(unsafe_code)]
+    pub fn foreground_process_info() -> Option<(u32, String)> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+
+        // SAFETY: `GetForegroundWindow` takes no pointers and returns null when no window is active.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut fg_pid = 0u32;
+        // SAFETY: `hwnd` is non-null and `fg_pid` is a valid stack out-pointer.
+        let _ = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut fg_pid)) };
+        if fg_pid == 0 {
+            return None;
+        }
+        let (_, name) = resolve_target_process_identity(fg_pid);
+        Some((fg_pid, name))
+    }
+
     #[allow(unsafe_code)]
     fn is_pid_foreground(target_pid: u32) -> Option<bool> {
         use windows::Win32::UI::WindowsAndMessaging::{
@@ -835,7 +883,14 @@ mod win_impl {
 }
 
 #[cfg(windows)]
-pub use win_impl::SessionRecorder;
+pub use win_impl::{SessionRecorder, foreground_process_info};
+
+/// Non-Windows stub returning `None` for the foreground window process.
+#[cfg(not(windows))]
+#[must_use]
+pub const fn foreground_process_info() -> Option<(u32, String)> {
+    None
+}
 
 /// Non-Windows stub for [`SessionRecorder`].
 #[cfg(not(windows))]
@@ -850,6 +905,22 @@ impl SessionRecorder {
     /// Always returns [`CollectorError::UnsupportedPlatform`].
     pub fn record<F>(
         _config: &RecordConfig,
+        _on_progress: F,
+    ) -> Result<RecordSummary, CollectorError>
+    where
+        F: FnMut(RecordProgress),
+    {
+        Err(CollectorError::UnsupportedPlatform)
+    }
+
+    /// Unsupported on non-Windows targets.
+    ///
+    /// # Errors
+    ///
+    /// Always returns [`CollectorError::UnsupportedPlatform`].
+    pub fn record_until<F>(
+        _config: &RecordConfig,
+        _stop_flag: &AtomicBool,
         _on_progress: F,
     ) -> Result<RecordSummary, CollectorError>
     where

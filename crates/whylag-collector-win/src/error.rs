@@ -77,6 +77,10 @@ pub enum CollectorError {
     #[error("recorder I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Invalid configuration supplied by the caller (e.g. unsupported hotkey syntax).
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
+
     /// Attempted to invoke a Windows-only collector on a non-Windows target.
     #[error("collector is only supported on Windows")]
     UnsupportedPlatform,
