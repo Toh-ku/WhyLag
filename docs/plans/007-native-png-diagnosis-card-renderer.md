@@ -109,10 +109,10 @@ cargo run -p whylag-cli -- render fixtures/d4-ram-paging/2026-12-28-ue-rtx4060-1
 
 ## 完成标准（Done criteria）
 
-- [ ] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部自动化测试实际运行并通过
-- [ ] `whylag-render` 保持零 `windows` 依赖、零 `unsafe` 代码
-- [ ] 真实样本渲染出的 PNG 长图经视觉核验无中文缺字、无截断、无重叠
-- [ ] 已按细粒度步骤分别提交并更新 `docs/spec/open-questions.md` 与 `docs/plans/README.md`
+- [x] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部自动化测试实际运行并通过（67 项 Workspace 测试全通过）
+- [x] `whylag-render` 保持零 `windows` 依赖、零 `unsafe` 代码
+- [x] 真实样本渲染出的 PNG 长图经视觉核验无中文缺字、无截断、无重叠
+- [x] 已按细粒度步骤分别提交并更新 `docs/spec/open-questions.md` 与 `docs/plans/README.md`
 
 ## STOP 条件
 
@@ -122,4 +122,9 @@ cargo run -p whylag-cli -- render fixtures/d4-ram-paging/2026-12-28-ue-rtx4060-1
 
 ## 维护备注（Maintenance notes）
 
-- 待执行完成后补充 `resvg` 实测版本、渲染耗时、输出 PNG 尺寸/体积及进入 M3 桌面端前需接手的事项。
+- **实测结果（2026-12-28，Windows 11 + `stable-x86_64-pc-windows-gnu`）**：
+  - `resvg v0.45.1`（`usvg v0.45.1` + `tiny-skia v0.11.4` + `fontdb v0.23.0`）纯 Rust 零警告编译通过；
+  - 使用真实脱敏样本 `fixtures/d4-ram-paging/2026-12-28-ue-rtx4060-16g-ram-paging-etw.whylag.jsonl.zst` 实测 `whylag-cli render`，输出 `1840×2380 px`（`2x` HiDPI，930.5 KiB）高清 PNG 长图；
+  - 高分辨率人工视觉复核首版发现长句末尾孤立句号折行，已在 `layout.rs` 补齐中文避头点（Kinsoku）保护与行宽/卡片留白微调，二版复核达到可直接发帖水准；`Q06` 已正式关闭。
+- **后续接手事项**：
+  - M1 采集层与 M2 引擎 + 原生 PNG 渲染均已全链路打通；下一步可继续补充多场景 `fixtures/` 样本推进 `Q03`/`Q04` 校准，或进入 **M3 `apps/whylag-desktop`（Tauri v2 桌面端，先确认 `Q05` 是否切换 `x86_64-pc-windows-msvc` 工具链）**。

@@ -13,7 +13,7 @@
 | **Q03** | DLSS 3 / FSR 3 帧生成场景下 `EffectiveFrameInterval` 的精确对齐公式 | [design_spec.md](./design_spec.md) / `whylag-engine` | M2 | `OPEN` |
 | **Q04** | 诊断引擎初始经验阈值（`GPU_Bound_Ratio`、显存溢出、卡顿尖峰、脏片段）实机校准 | [design_spec.md](./design_spec.md) / `fixtures/` | M2 | `OPEN` |
 | **Q05** | Windows 开发与构建目标工具链确认（`windows-gnu` vs `windows-msvc`） | `Cargo.toml` / `apps/whylag-desktop` | M1 / M3 | `OPEN` |
-| **Q06** | `whylag-render` 后端 PNG 长图中文字体选型与分发体积控制 | [design_spec.md](./design_spec.md) / `whylag-render` | M2 | `OPEN` |
+| **Q06** | `whylag-render` 后端 PNG 长图中文字体选型与分发体积控制 | [design_spec.md](./design_spec.md) / `whylag-render` | M2 | `CLOSED` |
 
 ---
 
@@ -65,7 +65,8 @@
 - **剩余待验证点**：M3 引入 Tauri v2（`webview2-com-sys` 官方要求 MSVC）时是否统一要求开发者切换至 `x86_64-pc-windows-msvc` + Visual Studio C++ Build Tools。
 - **关闭条件**：M3 初始化 Tauri v2 前最终固化。
 
-### Q06：`whylag-render` 后端 PNG 长图中文字体选型与体积控制
-- **当前假设**：使用 `resvg` + 内置轻量开源中文字体子集渲染高清 PNG 长图。
-- **待验证点**：游戏名（含生僻字、日文假名、符号）动态变化，静态子集化字体可能缺字；需权衡“内嵌完整轻量开源字体（如思源黑体/霞鹜文楷裁剪版）”与“优先加载 Windows 系统自带 `Microsoft YaHei UI` + 内嵌兜底字体”。
-- **关闭条件**：M2 实现 `whylag-render` 时完成多语言游戏名渲染测试与安装包体积评估。
+### Q06：`whylag-render` 后端 PNG 长图中文字体选型与体积控制（`CLOSED`）
+- **最终结论（2026-12-28，Plan 007 实测关闭）**：
+  - 采用 **`resvg v0.45.1` + 系统 CJK 字体优先级链（`Microsoft YaHei UI` -> `Microsoft YaHei` -> `PingFang SC` -> `Noto Sans CJK SC` -> `SimHei` -> `Segoe UI`）+ 可选 `RenderConfig::extra_font_paths` 扩展钩子**，并通过 `OnceLock` 缓存 `fontdb::Database`；
+  - 既彻底消除打包内嵌中文字体带来的 10~20 MB 体积膨胀，又天然覆盖生僻字/日文假名/全角符号；
+  - 在 Windows 11 真机使用真实样本实测渲染 `1840×2380 px`（`2x` HiDPI，930.5 KiB）PNG 诊断长图并完成高分辨率视觉核验：中文排版锐利无缺字、无避头点孤立标点、无截断或重叠。
