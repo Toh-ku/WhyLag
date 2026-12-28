@@ -1,0 +1,59 @@
+//! End-to-end PNG diagnosis card rasterization tests using real sanitized `fixtures/`.
+
+use std::path::Path;
+
+use whylag_engine::analyze_archive_default;
+use whylag_render::{RenderConfig, RenderError, render_report_to_png};
+use whylag_schema::read_archive_from_path;
+
+#[test]
+fn renders_real_d4_etw_fixture_into_valid_hidpi_png() {
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .join("fixtures")
+        .join("d4-ram-paging")
+        .join("2026-12-28-ue-rtx4060-16g-ram-paging-etw.whylag.jsonl.zst");
+
+    let archive = read_archive_from_path(&fixture_path).expect("fixture loads");
+    let report = analyze_archive_default(&archive).expect("diagnosis succeeds");
+
+    let rendered = render_report_to_png(&report, &RenderConfig::default()).expect("png renders");
+
+    // Standard PNG signature (`\x89PNG\r\n\x1A\n`).
+    assert!(rendered.bytes.len() > 16_000, "PNG unexpectedly small");
+    assert_eq!(
+        &rendered.bytes[..8],
+        b"\x89PNG\r\n\x1A\n",
+        "invalid PNG magic header"
+    );
+    // Logical 920px * 2.0 scale = 1840px wide HiDPI card.
+    assert_eq!(rendered.width, 1840);
+    assert!(
+        rendered.height >= 1400 && rendered.height <= 3600,
+        "unexpected card height: {}",
+        rendered.height
+    );
+}
+
+#[test]
+fn rejects_out_of_range_scale_factor() {
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .join("fixtures")
+        .join("d4-ram-paging")
+        .join("2026-12-28-ue-rtx4060-16g-ram-paging.whylag.jsonl.zst");
+
+    let archive = read_archive_from_path(&fixture_path).expect("fixture loads");
+    let report = analyze_archive_default(&archive).expect("diagnosis succeeds");
+
+    let bad_cfg = RenderConfig {
+        scale: 0.0,
+        ..RenderConfig::default()
+    };
+    let err = render_report_to_png(&report, &bad_cfg).unwrap_err();
+    assert!(matches!(err, RenderError::InvalidScale { .. }));
+}

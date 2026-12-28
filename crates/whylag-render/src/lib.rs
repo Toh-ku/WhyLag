@@ -9,14 +9,25 @@ pub mod layout;
 pub use error::RenderError;
 pub use layout::{CARD_LOGICAL_WIDTH, build_diagnosis_svg, escape_xml, wrap_text};
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
-use resvg as _;
+use resvg::{tiny_skia, usvg};
 use whylag_schema::DiagnosisReport;
 
 /// Default cross-platform font fallback stack prioritizing Windows `Microsoft YaHei UI`
 /// for crisp CJK + Latin typography without bloating the binary with embedded font files.
 pub const DEFAULT_FONT_FAMILY: &str = "Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, SimHei, Segoe UI, sans-serif";
+
+const PREFERRED_SANS_FAMILIES: [&str; 6] = [
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "PingFang SC",
+    "Noto Sans CJK SC",
+    "SimHei",
+    "Segoe UI",
+];
 
 /// Configuration options controlling diagnosis card rendering.
 #[derive(Debug, Clone)]
@@ -39,6 +50,17 @@ impl Default for RenderConfig {
     }
 }
 
+/// Output of rasterizing a [`DiagnosisReport`] into PNG bytes.
+#[derive(Debug, Clone)]
+pub struct RenderedPng {
+    /// Encoded PNG image bytes.
+    pub bytes: Vec<u8>,
+    /// Output image width in physical pixels.
+    pub width: u32,
+    /// Output image height in physical pixels.
+    pub height: u32,
+}
+
 /// Renders a sanitized [`DiagnosisReport`] to an SVG string using `config`.
 ///
 /// # Errors
@@ -50,4 +72,130 @@ pub fn render_report_to_svg(
 ) -> Result<String, RenderError> {
     let (svg, _, _) = build_diagnosis_svg(report, &config.font_family)?;
     Ok(svg)
+}
+
+/// Renders a sanitized [`DiagnosisReport`] into a `HiDPI` PNG byte buffer via `resvg`.
+///
+/// # Errors
+///
+/// Returns [`RenderError`] if privacy validation fails, `scale` is outside `0.5..=4.0`,
+/// no system/extra fonts are available, or SVG parsing / PNG encoding fails.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn render_report_to_png(
+    report: &DiagnosisReport,
+    config: &RenderConfig,
+) -> Result<RenderedPng, RenderError> {
+    if !config.scale.is_finite() || !(0.5..=4.0).contains(&config.scale) {
+        return Err(RenderError::InvalidScale {
+            scale: config.scale,
+        });
+    }
+
+    let (svg, logical_w, logical_h) = build_diagnosis_svg(report, &config.font_family)?;
+    let fontdb = load_font_database(&config.extra_font_paths)?;
+
+    let primary_family = pick_primary_sans_family(&fontdb)
+        .unwrap_or("sans-serif")
+        .to_owned();
+
+    let options = usvg::Options {
+        fontdb,
+        font_family: primary_family,
+        ..usvg::Options::default()
+    };
+
+    let tree =
+        usvg::Tree::from_str(&svg, &options).map_err(|e| RenderError::SvgParse(e.to_string()))?;
+
+    let width = (logical_w * config.scale).ceil().max(1.0) as u32;
+    let height = (logical_h * config.scale).ceil().max(1.0) as u32;
+
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)
+        .ok_or(RenderError::PixmapAllocation { width, height })?;
+
+    let transform = tiny_skia::Transform::from_scale(config.scale, config.scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    let bytes = pixmap
+        .encode_png()
+        .map_err(|e| RenderError::PngEncode(e.to_string()))?;
+
+    Ok(RenderedPng {
+        bytes,
+        width,
+        height,
+    })
+}
+
+/// Renders a sanitized [`DiagnosisReport`] and writes the resulting PNG directly to `path`.
+///
+/// # Errors
+///
+/// Returns [`RenderError`] on rendering failure or filesystem I/O error.
+pub fn render_report_to_png_file(
+    report: &DiagnosisReport,
+    config: &RenderConfig,
+    path: impl AsRef<Path>,
+) -> Result<RenderedPng, RenderError> {
+    let rendered = render_report_to_png(report, config)?;
+    let path_ref = path.as_ref();
+    if let Some(parent) = path_ref.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path_ref, &rendered.bytes)?;
+    Ok(rendered)
+}
+
+fn load_font_database(
+    extra_font_paths: &[PathBuf],
+) -> Result<Arc<usvg::fontdb::Database>, RenderError> {
+    static SYSTEM_FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+
+    if extra_font_paths.is_empty() {
+        let db = SYSTEM_FONTDB.get_or_init(|| {
+            let mut db = usvg::fontdb::Database::new();
+            db.load_system_fonts();
+            configure_generic_sans(&mut db);
+            Arc::new(db)
+        });
+        if db.is_empty() {
+            return Err(RenderError::NoFontsAvailable);
+        }
+        return Ok(Arc::clone(db));
+    }
+
+    let mut db = usvg::fontdb::Database::new();
+    for path in extra_font_paths {
+        db.load_font_file(path).map_err(|e| RenderError::FontLoad {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
+    }
+    db.load_system_fonts();
+    configure_generic_sans(&mut db);
+    if db.is_empty() {
+        return Err(RenderError::NoFontsAvailable);
+    }
+    Ok(Arc::new(db))
+}
+
+fn configure_generic_sans(db: &mut usvg::fontdb::Database) {
+    if let Some(family) = pick_primary_sans_family(db) {
+        db.set_sans_serif_family(family);
+    }
+}
+
+fn pick_primary_sans_family(db: &usvg::fontdb::Database) -> Option<&'static str> {
+    for candidate in PREFERRED_SANS_FAMILIES {
+        let query = usvg::fontdb::Query {
+            families: &[usvg::fontdb::Family::Name(candidate)],
+            ..usvg::fontdb::Query::default()
+        };
+        if db.query(&query).is_some() {
+            return Some(candidate);
+        }
+    }
+    None
 }
