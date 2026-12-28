@@ -10,6 +10,9 @@ description = "WhyLag Tauri v2 desktop shell for offline game stutter diagnosis 
 [lib]
 name = "whylag_desktop_lib"
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build.workspace = true
 
