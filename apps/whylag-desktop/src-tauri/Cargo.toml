@@ -3,7 +3,7 @@ name = "whylag-desktop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 description = "WhyLag Tauri v2 desktop shell for offline game stutter diagnosis and PNG card export"
 
