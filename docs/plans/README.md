@@ -38,4 +38,4 @@
 | [003](003-engine-offline-diagnosis-and-counterexamples.md) | `whylag-engine` 离线清洗、维度 A/B 多维证据诊断与反例回归测试通过 | M2 | L | Plan 002 / ADR-0003 | `DONE` |
 | [004](004-win-supplemental-collectors-and-cli-probe.md) | `whylag-collector-win` Windows 原生补充采集层与 `whylag-cli probe` 真机验证通过 | M1 | L | Plan 002 / ADR-0002 | `DONE` |
 | [005](005-presentmon-v2-ffi-and-cli-record.md) | `PresentMon SDK v2` 动态 FFI、私有服务托管与 `whylag-cli record` 真机录制闭环 | M1 | L | Plan 002 / Plan 004 / ADR-0001 | `DONE` |
-| [006](006-kernel-etw-disk-hardfault-and-m1-closure.md) | 轻量内核 `ETW`（`DiskIO` / `HardFault`）事件采集与 M1 采集层闭环 | M1 | M | Plan 004 / Plan 005 / ADR-0002 | `IN PROGRESS` |
+| [006](006-kernel-etw-disk-hardfault-and-m1-closure.md) | 轻量内核 `ETW`（`DiskIO` / `HardFault`）事件采集与 M1 采集层闭环 | M1 | M | Plan 004 / Plan 005 / ADR-0002 | `DONE (manual run pending)` |

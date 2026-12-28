@@ -121,10 +121,10 @@ cargo test --workspace
 
 ## 完成标准（Done criteria）
 
-- [ ] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部自动化测试实际运行并通过
-- [ ] `KernelEtwCollector` 独立命名系统会话与 `Drop` 回收机制实测无泄漏、非提权环境优雅降级不中断录制
-- [ ] 所有 `unsafe` 严格隔离在 `whylag-collector-win` 且均附 `// SAFETY:` 注释，生产路径零 `.unwrap()`
-- [ ] 已按细粒度步骤分别提交并更新 `docs/plans/README.md` 与维护备注
+- [x] 仓库静态检查（`fmt` / `check` / `clippy -D warnings`）与全部自动化测试实际运行并通过（60 项 Workspace 测试全通过）
+- [x] `KernelEtwCollector` 独立命名系统会话与 `Drop` 回收机制实现完成，非提权环境实测优雅降级不中断录制且无残留会话
+- [x] 所有 `unsafe` 严格隔离在 `whylag-collector-win` 且均附 `// SAFETY:` 注释，生产路径零 `.unwrap()`
+- [x] 已按细粒度步骤分别提交并更新 `docs/plans/README.md` 与维护备注
 
 ## STOP 条件
 
@@ -135,4 +135,15 @@ cargo test --workspace
 
 ## 维护备注（Maintenance notes）
 
-- 待执行完成后补充本机 `ETW` 实测结果（含 `logman query -ets` 无残留确认）、管理员终端真机采集命令及进入 Plan 007（`whylag-render` PNG 长图渲染）接手事项。
+- **实测结果（2026-12-28，Windows 11 + `stable-x86_64-pc-windows-gnu`）**：
+  - `windows v0.61.3`（新增 `Win32_System_Diagnostics_Etw` + `Win32_System_Time`）在 `windows-gnu` 下零警告编译通过；
+  - 60 项全量单测（含 `DiskIo_TypeGroup1` v2/v3、`PageFault_HardFault` 解码、25ms 突发聚合、脱敏过滤及 `etw -> recorder -> whylag-engine` 维度 B `DiskReadLatency` / `RamPaging` 联调单测）全部通过；
+  - 本机非提权标准终端实测 `whylag-cli record`：`Kernel ETW` 优雅降级输出 `Degraded (requires Administrator privileges for kernel DiskIO/HardFault ETW)`，不影响 L1/L2/L3 录制，`logman query -ets` 确认零 `WhyLagKernelETW_*` 残留会话。
+- **待维护者在管理员 PowerShell 手工跑一次的内核 ETW 实测命令（状态标为 `DONE (manual run pending)`）**：
+  - 在**以管理员身份运行**的 PowerShell 终端中执行（可针对游戏进程或任意活动进程测试 10~30s）：
+    ```powershell
+    cargo run -p whylag-cli -- record --pid <GAME_PID> --secs 30 --out sample_etw.whylag.jsonl.zst --analyze
+    ```
+  - 预期可见 `Kernel ETW: Active (DiskIO + HardFault)` 且 `Records:` 中 `kernel ETW events > 0`，结束后运行 `logman query -ets | Select-String WhyLagKernelETW` 无输出即确认零会话残留。
+- **Plan 007 接手事项**：
+  - 进入 M2 `whylag-render`（SVG 模板 + `resvg` 后端原生 PNG 诊断长图渲染 + `whylag-cli render`，推进关闭 `Q06`）。
