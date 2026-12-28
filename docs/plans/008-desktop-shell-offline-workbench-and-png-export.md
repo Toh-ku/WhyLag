@@ -128,11 +128,11 @@ cargo test --workspace
 
 ## 完成标准（Done criteria）
 
-- [ ] `apps/whylag-desktop/src-tauri` 接入根 Cargo Workspace 且全套 Cargo 检查（`fmt` / `check` / `clippy -D warnings` / `test`）零错误零警告
-- [ ] 前端 `typecheck` 与 `vite build` 零错误通过
-- [ ] 3 视图（首页 / 体检报告卡 / 设置页）完整打通离线回放包诊断、20 条本地历史、原生 PNG 长图导出与脱敏回放包导出
-- [ ] 真机 `x86_64-pc-windows-gnu` 启动验证通过，且未破坏未来 `x86_64-pc-windows-msvc` Release CI 兼容性
-- [ ] 已按细粒度步骤分别提交并更新 `docs/plans/README.md`
+- [x] `apps/whylag-desktop/src-tauri` 接入根 Cargo Workspace 且全套 Cargo 检查（`fmt` / `check` / `clippy -D warnings` / `test`）零错误零警告（72 项 Workspace 测试全通过）
+- [x] 前端 `typecheck` 与 `vite build` 零错误通过（产物 `249.26 kB` / `77.63 kB gzip`）
+- [x] 3 视图（首页 / 体检报告卡 / 设置页）完整打通离线回放包诊断、20 条本地历史、原生 PNG 长图导出与脱敏回放包导出
+- [x] 真机 `x86_64-pc-windows-gnu` 启动验证通过（`WHYLAG_DESKTOP_SMOKE_OK: overview=15583MiB;history=0;fixtures=2`），且未破坏未来 `x86_64-pc-windows-msvc` Release CI 兼容性
+- [x] 已按细粒度步骤分别提交并更新 `docs/plans/README.md`
 
 ## STOP 条件
 
@@ -142,4 +142,12 @@ cargo test --workspace
 
 ## 维护备注（Maintenance notes）
 
-- 待执行完成后补充 `apps/whylag-desktop` 实测编译产物尺寸、前端包体信息、真机启动结果以及 Plan 009（全局热键/托盘/实时录制 + Release CI MSVC 流水线）接手清单。
+- **实测结果（2026-12-28，Windows 11 + `stable-x86_64-pc-windows-gnu`）**：
+  - Tauri v2（`tauri v2.13.1`、`tauri-plugin-dialog v2.9.0`、`wry v0.58.2`、`webview2-com-sys v0.39.1`）在无 MSVC 的 `windows-gnu` 环境下零警告编过；移除移动端专用的 `cdylib` 产物类型，规避了 Windows PE 65,535 导出序号上限报错；
+  - 输出目录自动携带 `WebView2Loader.dll`（160,880 B），同时已在 `third_party/webview2/WebView2Loader.dll`（被 `.gitignore` 忽略）留存副本；
+  - 前端 React 19 + Vite 6 + TypeScript 生产包 `dist/assets/*.js` 为 `249.26 kB`（gzip `77.63 kB`），CSS `11.78 kB`（gzip `2.75 kB`）；
+  - 通过 `cargo build -p whylag-desktop --features custom-protocol` 构建独立可执行文件并实机运行 `whylag-desktop.exe --smoke-test`，真机 WebView2 窗口正常加载内嵌前端并完成前后端 IPC 握手（`WHYLAG_DESKTOP_SMOKE_OK: overview=15583MiB;history=0;fixtures=2`），零错误退出。
+- **Plan 009 接手清单**：
+  - 接入 Win32 `RegisterHotKey` 全局热键（默认 `F9`，严禁键盘钩子）、系统托盘驻留与录制期 `window.hide()`；
+  - 接入 3 秒帧流守卫、开始/告警/结束音效与 Windows Toast 通知，将首页“实时热键录制”按钮正式对接 `whylag-collector-win::SessionRecorder`；
+  - 补齐 GitHub Actions Release CI（保留使用 `windows-latest` + `x86_64-pc-windows-msvc` 进行静态链接 `WebView2LoaderStatic.lib` 与官方 NSIS/MSI 打包）。

@@ -40,4 +40,4 @@
 | [005](005-presentmon-v2-ffi-and-cli-record.md) | `PresentMon SDK v2` 动态 FFI、私有服务托管与 `whylag-cli record` 真机录制闭环 | M1 | L | Plan 002 / Plan 004 / ADR-0001 | `DONE` |
 | [006](006-kernel-etw-disk-hardfault-and-m1-closure.md) | 轻量内核 `ETW`（`DiskIO` / `HardFault`）事件采集与 M1 采集层闭环 | M1 | M | Plan 004 / Plan 005 / ADR-0002 | `DONE` |
 | [007](007-native-png-diagnosis-card-renderer.md) | `whylag-render` 后端原生 PNG 诊断长图渲染与 `whylag-cli render` | M2 | M | Plan 002 / Plan 003 | `DONE` |
-| [008](008-desktop-shell-offline-workbench-and-png-export.md) | `apps/whylag-desktop` Tauri v2 桌面端骨架、3 视图离线诊断工作台与高清 PNG 导出 | M3 | L | Plan 003 / Plan 006 / Plan 007 | `IN PROGRESS` |
+| [008](008-desktop-shell-offline-workbench-and-png-export.md) | `apps/whylag-desktop` Tauri v2 桌面端骨架、3 视图离线诊断工作台与高清 PNG 导出 | M3 | L | Plan 003 / Plan 006 / Plan 007 | `DONE` |
