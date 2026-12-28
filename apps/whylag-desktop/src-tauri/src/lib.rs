@@ -58,6 +58,7 @@ pub fn run() {
             commands::get_recording_status,
             commands::arm_recording,
             commands::stop_or_cancel_recording,
+            commands::relaunch_as_admin,
             commands::open_data_dir,
             commands::list_bundled_fixtures,
             commands::get_smoke_status,

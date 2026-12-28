@@ -18,6 +18,7 @@ import {
   onRecordingStatusChanged,
   openDataDir,
   pickArchiveAndDiagnose,
+  relaunchAsAdmin,
   saveSettings,
   stopOrCancelRecording,
 } from "./api";
@@ -194,6 +195,14 @@ export function App() {
       const next = await stopOrCancelRecording();
       setRecording(next);
       showToast("info", next.status_message);
+    } catch (err) {
+      showToast("error", extractErrorMessage(err));
+    }
+  };
+
+  const handleRelaunchAsAdmin = async () => {
+    try {
+      await relaunchAsAdmin();
     } catch (err) {
       showToast("error", extractErrorMessage(err));
     }
@@ -424,6 +433,7 @@ export function App() {
           busy={busy}
           onArmRecording={handleArmRecording}
           onStopOrCancelRecording={handleStopOrCancelRecording}
+          onRelaunchAsAdmin={handleRelaunchAsAdmin}
           onPickArchive={handlePickArchive}
           onDiagnoseFixture={handleDiagnoseFixture}
           onOpenHistory={handleOpenHistory}
@@ -450,6 +460,7 @@ export function App() {
           onBack={() => setView("home")}
           onSaveSettings={handleSaveSettings}
           onRefreshOverview={handleRefreshOverview}
+          onRelaunchAsAdmin={handleRelaunchAsAdmin}
           onOpenDataDir={handleOpenDataDir}
           onClearHistory={handleClearHistory}
         />

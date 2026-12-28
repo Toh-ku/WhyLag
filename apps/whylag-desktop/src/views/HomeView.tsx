@@ -18,6 +18,7 @@ interface HomeViewProps {
   busy: boolean;
   onArmRecording: () => void;
   onStopOrCancelRecording: () => void;
+  onRelaunchAsAdmin: () => void;
   onPickArchive: () => void;
   onDiagnoseFixture: (path: string) => void;
   onOpenHistory: (id: string) => void;
@@ -33,6 +34,7 @@ export function HomeView({
   busy,
   onArmRecording,
   onStopOrCancelRecording,
+  onRelaunchAsAdmin,
   onPickArchive,
   onDiagnoseFixture,
   onOpenHistory,
@@ -68,19 +70,53 @@ export function HomeView({
             </p>
           </div>
           {overview && (
-            <span
-              className={`pill ${canLiveRecord ? "pill-ok" : "pill-warn"}`}
-              title={overview.presentmon.detail}
-            >
+            <div className="hero-badges">
               <span
-                className={`dot ${canLiveRecord ? "dot-green" : "dot-yellow"}`}
-              />
-              {canLiveRecord
-                ? `PresentMon v${overview.presentmon.api_version ?? "2"} 就绪`
-                : "离线分析模式"}
-            </span>
+                className={`pill ${overview.is_elevated ? "pill-ok" : "pill-neutral"}`}
+                title={
+                  overview.is_elevated
+                    ? "已具备管理员权限：支持提权游戏全局热键与内核 ETW 磁盘/硬分页事件"
+                    : "普通权限：常规游戏与离线分析可用；若游戏自身以管理员启动，热键会被 Windows UIPI 拦截"
+                }
+              >
+                <span
+                  className={`dot ${overview.is_elevated ? "dot-green" : "dot-gray_uncertain"}`}
+                />
+                {overview.is_elevated ? "管理员权限" : "普通权限"}
+              </span>
+              <span
+                className={`pill ${canLiveRecord ? "pill-ok" : "pill-warn"}`}
+                title={overview.presentmon.detail}
+              >
+                <span
+                  className={`dot ${canLiveRecord ? "dot-green" : "dot-yellow"}`}
+                />
+                {canLiveRecord
+                  ? `PresentMon v${overview.presentmon.api_version ?? "2"} 就绪`
+                  : "离线分析模式"}
+              </span>
+            </div>
           )}
         </div>
+
+        {overview && !overview.is_elevated && (
+          <div className="elevation-notice">
+            <span>
+              当前为普通权限：常规游戏与离线分析可直接运行。若目标游戏本身以管理员/反作弊提权启动（如《鸣潮》），Windows
+              UIPI 会拦截普通权限的 <strong>{hotkey}</strong>{" "}
+              热键且内核 ETW 将降级（WhyLag 严格只读、不注入、不联网）。
+            </span>
+            <button
+              type="button"
+              className="btn"
+              style={{ flexShrink: 0 }}
+              disabled={busy || isRecordingFlowActive}
+              onClick={onRelaunchAsAdmin}
+            >
+              以管理员身份重启
+            </button>
+          </div>
+        )}
 
         {isRecordingFlowActive && (
           <div className={`recording-banner ${bannerClass}`}>

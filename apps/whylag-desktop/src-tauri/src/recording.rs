@@ -195,7 +195,7 @@ impl RecordingController {
             }
 
             {
-                let guard = self
+                let mut guard = self
                     .inner
                     .lock()
                     .map_err(|_| DesktopError::Internal("录制状态锁异常".to_owned()))?;
@@ -207,6 +207,9 @@ impl RecordingController {
                         "当前正在录制或分析中，请先结束本次录制".to_owned(),
                     ));
                 }
+                // Release any previously armed hotkey before registering a new one so repeated
+                // arm clicks never collide with our own registration.
+                guard.hotkey_listener = None;
             }
 
             let spec = whylag_collector_win::HotkeySpec::parse(&canonical_hotkey)
@@ -418,20 +421,26 @@ impl RecordingController {
                             kernel_etw_status, ..
                         } => {
                             let etw_ok = matches!(kernel_etw_status, KernelEtwStatus::Active);
-                            if let Ok(mut guard) = controller_ref.inner.lock() {
+                            let snap = controller_ref.inner.lock().ok().map(|mut guard| {
                                 guard.status.kernel_etw_active = etw_ok;
-                                emit_and_sync_tray(&app_handle, &guard.status);
+                                guard.status.clone()
+                            });
+                            if let Some(snap) = snap {
+                                emit_and_sync_tray(&app_handle, &snap);
                             }
                         }
                         RecordProgress::FirstFrameCaptured { latency_ms } => {
                             play_audio_cue(AudioCue::CaptureConfirmed, sound_enabled, sound_volume);
-                            if let Ok(mut guard) = controller_ref.inner.lock() {
+                            let snap = controller_ref.inner.lock().ok().map(|mut guard| {
                                 guard.status.first_frame_captured = true;
                                 guard.status.capture_guard_alert = false;
                                 guard.status.status_message = format!(
                                     "已捕获 {target_name} 真实帧流（{latency_ms:.0} ms），再按 {hotkey} 结束并分析"
                                 );
-                                emit_and_sync_tray(&app_handle, &guard.status);
+                                guard.status.clone()
+                            });
+                            if let Some(snap) = snap {
+                                emit_and_sync_tray(&app_handle, &snap);
                             }
                         }
                         RecordProgress::CaptureGuardAlert { elapsed_secs } => {
@@ -440,12 +449,15 @@ impl RecordingController {
                                 sound_enabled,
                                 sound_volume,
                             );
-                            if let Ok(mut guard) = controller_ref.inner.lock() {
+                            let snap = controller_ref.inner.lock().ok().map(|mut guard| {
                                 guard.status.capture_guard_alert = true;
                                 guard.status.status_message = format!(
                                     "3 秒防盲录告警：已录制 {elapsed_secs:.1}s 但未检测到 {target_name} 画面帧（请检查游戏窗口焦点或反作弊拦截）"
                                 );
-                                emit_and_sync_tray(&app_handle, &guard.status);
+                                guard.status.clone()
+                            });
+                            if let Some(snap) = snap {
+                                emit_and_sync_tray(&app_handle, &snap);
                             }
                         }
                     }

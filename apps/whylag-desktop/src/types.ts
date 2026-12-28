@@ -115,6 +115,7 @@ export interface SystemOverview {
   display_refresh_hz: number | null;
   disk_type: string;
   presentmon: PresentMonStatus;
+  is_elevated: boolean;
   app_version: string;
 }
 

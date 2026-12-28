@@ -10,6 +10,7 @@ interface SettingsViewProps {
   onBack: () => void;
   onSaveSettings: (next: DesktopSettings) => void;
   onRefreshOverview: () => void;
+  onRelaunchAsAdmin: () => void;
   onOpenDataDir: () => void;
   onClearHistory: () => void;
 }
@@ -22,6 +23,7 @@ export function SettingsView({
   onBack,
   onSaveSettings,
   onRefreshOverview,
+  onRelaunchAsAdmin,
   onOpenDataDir,
   onClearHistory,
 }: SettingsViewProps) {
@@ -194,7 +196,14 @@ export function SettingsView({
 
         {overview ? (
           <>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                flexWrap: "wrap",
+              }}
+            >
               <span
                 className={`pill ${overview.presentmon.available ? "pill-ok" : "pill-warn"}`}
               >
@@ -203,6 +212,26 @@ export function SettingsView({
                 />
                 {overview.presentmon.available ? "已就绪" : "未检测到 SDK"}
               </span>
+              <span
+                className={`pill ${overview.is_elevated ? "pill-ok" : "pill-neutral"}`}
+              >
+                <span
+                  className={`dot ${overview.is_elevated ? "dot-green" : "dot-gray_uncertain"}`}
+                />
+                {overview.is_elevated
+                  ? "管理员权限（支持提权游戏热键与内核 ETW）"
+                  : "普通权限（提权游戏热键会被 UIPI 拦截）"}
+              </span>
+              {!overview.is_elevated && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={onRelaunchAsAdmin}
+                >
+                  以管理员身份重启
+                </button>
+              )}
               <span className="card-subtitle">{overview.presentmon.detail}</span>
             </div>
 

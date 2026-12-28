@@ -125,6 +125,8 @@ pub struct SystemOverview {
     pub disk_type: String,
     /// Local `PresentMon` SDK v2 readiness status.
     pub presentmon: PresentMonStatus,
+    /// Whether the desktop app is currently running with Administrator elevation.
+    pub is_elevated: bool,
     /// App version string.
     pub app_version: String,
 }
@@ -418,6 +420,48 @@ pub fn stop_or_cancel_recording(app: AppHandle, state: State<'_, DesktopState>) 
     state.stop_or_cancel_recording(&app)
 }
 
+/// Relaunches `WhyLag` with Administrator privileges via standard Windows UAC (`runas`).
+///
+/// Only needed when the target game itself runs elevated (Windows `UIPI` blocks `WM_HOTKEY` from
+/// reaching non-elevated processes) or when the user wants lightweight kernel `ETW` `DiskIO` /
+/// `HardFault` telemetry enabled.
+///
+/// # Errors
+///
+/// Returns [`DesktopError`] if a recording is currently active, UAC is cancelled, or launching
+/// fails.
+#[tauri::command]
+pub fn relaunch_as_admin(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<(), DesktopError> {
+    if matches!(
+        state.recording.status().phase,
+        crate::recording::RecordingPhase::Recording | crate::recording::RecordingPhase::Analyzing
+    ) {
+        return Err(DesktopError::InvalidInput(
+            "当前正在录制或分析中，请先结束后再重启".to_owned(),
+        ));
+    }
+
+    let _ = state.stop_or_cancel_recording(&app);
+
+    #[cfg(windows)]
+    {
+        whylag_collector_win::relaunch_current_exe_elevated()
+            .map_err(|e| DesktopError::Internal(e.to_string()))?;
+        app.exit(0);
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err(DesktopError::InvalidInput(
+            "管理员提权重启仅支持 Windows 平台".to_owned(),
+        ))
+    }
+}
+
 /// Opens the local `WhyLag` data directory in the OS file manager.
 ///
 /// # Errors
@@ -674,6 +718,7 @@ fn collect_system_overview(sdk_dir_override: Option<&str>) -> SystemOverview {
         display_refresh_hz: hw.display_refresh_hz,
         disk_type,
         presentmon,
+        is_elevated: whylag_collector_win::is_current_process_elevated(),
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
     }
 }
@@ -785,6 +830,7 @@ fn collect_system_overview(_sdk_dir_override: Option<&str>) -> SystemOverview {
             service_found: false,
             detail: "实时采集仅支持 Windows 平台，离线回放诊断可用".to_owned(),
         },
+        is_elevated: false,
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
     }
 }

@@ -120,6 +120,10 @@ export function validateHotkey(hotkey: string): Promise<string> {
   return invoke<string>("validate_hotkey", { hotkey });
 }
 
+export function relaunchAsAdmin(): Promise<void> {
+  return invoke<void>("relaunch_as_admin");
+}
+
 export function onRecordingStatusChanged(
   handler: (status: RecordingStatus) => void,
 ): Promise<UnlistenFn> {
