@@ -2,11 +2,13 @@
 
 pub mod commands;
 pub mod error;
+pub mod recording;
 pub mod store;
+pub mod tray;
 
 use std::path::PathBuf;
 
-use tauri::Manager;
+use tauri::{Manager, WindowEvent};
 
 use crate::commands::DesktopState;
 use crate::store::LocalStore;
@@ -28,7 +30,17 @@ pub fn run() {
                 .unwrap_or_else(|_| fallback_local_data_dir());
             let local_store = LocalStore::new(base_dir)?;
             app.manage(DesktopState::new(local_store, smoke_test_mode));
+            tray::setup_tray(app.handle())?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<DesktopState>();
+                if state.is_recording_busy() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_system_overview,
@@ -42,6 +54,10 @@ pub fn run() {
             commands::export_sanitized_archive,
             commands::get_settings,
             commands::save_settings,
+            commands::validate_hotkey,
+            commands::get_recording_status,
+            commands::arm_recording,
+            commands::stop_or_cancel_recording,
             commands::open_data_dir,
             commands::list_bundled_fixtures,
             commands::get_smoke_status,

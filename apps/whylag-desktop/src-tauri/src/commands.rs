@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -15,11 +15,13 @@ use whylag_render::{RenderConfig, render_report_to_png_file};
 use whylag_schema::{DiskType, read_archive_from_path, validate_archive};
 
 use crate::error::DesktopError;
+use crate::recording::{RecordingController, RecordingStatus, validate_hotkey_str};
 use crate::store::{DesktopSettings, HistoryRecord, HistorySummary, LocalStore};
 
 /// Shared desktop backend state managed by Tauri.
 pub struct DesktopState {
     store: Mutex<LocalStore>,
+    recording: Arc<RecordingController>,
     smoke_test_mode: bool,
 }
 
@@ -27,10 +29,39 @@ impl DesktopState {
     /// Creates a new [`DesktopState`] backed by `store`.
     #[must_use]
     pub fn new(store: LocalStore, smoke_test_mode: bool) -> Self {
+        let default_hotkey = store
+            .load_settings()
+            .map_or_else(|_| "F9".to_owned(), |s| s.hotkey);
+        let recording = Arc::new(RecordingController::new(
+            store.base_dir().to_path_buf(),
+            default_hotkey,
+        ));
         Self {
             store: Mutex::new(store),
+            recording,
             smoke_test_mode,
         }
+    }
+
+    /// Returns `true` when the live recording controller is armed, recording, or analyzing.
+    #[must_use]
+    pub fn is_recording_busy(&self) -> bool {
+        self.recording.is_busy()
+    }
+
+    /// Arms global hotkey capture and hides the main window to the system tray.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError`] if arming fails.
+    pub fn arm_recording(&self, app: &AppHandle) -> Result<RecordingStatus, DesktopError> {
+        self.with_store(|store| self.recording.arm(app, store))
+    }
+
+    /// Stops an active live capture or cancels armed tray standby.
+    #[must_use]
+    pub fn stop_or_cancel_recording(&self, app: &AppHandle) -> RecordingStatus {
+        self.recording.stop_or_cancel(app)
     }
 
     fn with_store<T>(
@@ -336,17 +367,55 @@ pub fn get_settings(state: State<'_, DesktopState>) -> Result<DesktopSettings, D
     state.with_store(LocalStore::load_settings)
 }
 
-/// Persists updated user settings.
+/// Persists updated user settings after validating the configured global shortcut.
 ///
 /// # Errors
 ///
-/// Returns [`DesktopError`] if writing settings fails.
+/// Returns [`DesktopError`] if the hotkey syntax is invalid or writing settings fails.
 #[tauri::command]
 pub fn save_settings(
     state: State<'_, DesktopState>,
-    settings: DesktopSettings,
+    mut settings: DesktopSettings,
 ) -> Result<DesktopSettings, DesktopError> {
+    settings.hotkey = validate_hotkey_str(&settings.hotkey)?;
     state.with_store(|store| store.save_settings(settings))
+}
+
+/// Validates a global hotkey string without registering it globally.
+///
+/// # Errors
+///
+/// Returns [`DesktopError::InvalidInput`] if the hotkey format is invalid.
+#[tauri::command]
+pub fn validate_hotkey(hotkey: String) -> Result<String, DesktopError> {
+    validate_hotkey_str(&hotkey)
+}
+
+/// Returns the current live recording status snapshot.
+#[must_use]
+#[tauri::command]
+pub fn get_recording_status(state: State<'_, DesktopState>) -> RecordingStatus {
+    state.recording.status()
+}
+
+/// Registers the global `RegisterHotKey` shortcut and hides the main window to the system tray.
+///
+/// # Errors
+///
+/// Returns [`DesktopError`] if `PresentMon` SDK is unavailable or hotkey registration fails.
+#[tauri::command]
+pub fn arm_recording(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<RecordingStatus, DesktopError> {
+    state.arm_recording(&app)
+}
+
+/// Stops an active live capture or cancels armed tray standby.
+#[must_use]
+#[tauri::command]
+pub fn stop_or_cancel_recording(app: AppHandle, state: State<'_, DesktopState>) -> RecordingStatus {
+    state.stop_or_cancel_recording(&app)
 }
 
 /// Opens the local `WhyLag` data directory in the OS file manager.
@@ -609,8 +678,10 @@ fn collect_system_overview(sdk_dir_override: Option<&str>) -> SystemOverview {
     }
 }
 
+/// Resolves the first local directory containing `PresentMonAPI2.dll` (or loader).
 #[cfg(windows)]
-fn probe_presentmon_status(sdk_dir_override: Option<&str>) -> PresentMonStatus {
+#[must_use]
+pub fn resolve_presentmon_sdk_dir(sdk_dir_override: Option<&str>) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = sdk_dir_override {
         candidates.push(PathBuf::from(dir));
@@ -634,7 +705,21 @@ fn probe_presentmon_status(sdk_dir_override: Option<&str>) -> PresentMonStatus {
         }
     }
 
-    for sdk_dir in candidates {
+    candidates
+        .into_iter()
+        .find(|dir| whylag_collector_win::presentmon::resolve_sdk_dll_path(dir).is_some())
+}
+
+/// Non-Windows stub for `PresentMon` SDK resolution.
+#[cfg(not(windows))]
+#[must_use]
+pub fn resolve_presentmon_sdk_dir(_sdk_dir_override: Option<&str>) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(windows)]
+fn probe_presentmon_status(sdk_dir_override: Option<&str>) -> PresentMonStatus {
+    if let Some(sdk_dir) = resolve_presentmon_sdk_dir(sdk_dir_override) {
         let dll = whylag_collector_win::presentmon::resolve_sdk_dll_path(&sdk_dir);
         let service_found =
             whylag_collector_win::presentmon::resolve_service_exe_path(&sdk_dir).is_some();
