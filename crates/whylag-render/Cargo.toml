@@ -8,7 +8,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+resvg.workspace = true
+thiserror.workspace = true
 whylag-schema.workspace = true
+
+[dev-dependencies]
+whylag-engine.workspace = true
 
 [lints]
 workspace = true
