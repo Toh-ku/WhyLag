@@ -4073,9 +4073,16 @@ dependencies = [
 name = "whylag-desktop"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "thiserror 2.0.24",
+ "whylag-collector-win",
+ "whylag-engine",
+ "whylag-render",
+ "whylag-schema",
 ]
 
 [[package]]
