@@ -109,7 +109,7 @@ impl Default for EngineThresholds {
             vram_dedicated_ratio_min: 0.92,
             vram_shared_delta_min_mb: 512.0,
 
-            ram_used_ratio_min: 0.90,
+            ram_used_ratio_min: 0.85,
             ram_page_reads_min_per_sec: 50.0,
 
             gpu_bound_ratio_high: 0.85,
