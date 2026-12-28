@@ -12,7 +12,7 @@
 | **Q02** | 精简版 Windows 缺失 PDH GPU 计数器时的 `D3DKMTQueryStatistics` 降级契约 | [ADR-0002](../adr/0002-windows-supplemental-collectors.md) / `whylag-collector-win` | M1 | `OPEN` |
 | **Q03** | DLSS 3 / FSR 3 帧生成场景下 `EffectiveFrameInterval` 的精确对齐公式 | [design_spec.md](./design_spec.md) / `whylag-engine` | M2 | `OPEN` |
 | **Q04** | 诊断引擎初始经验阈值（`GPU_Bound_Ratio`、显存溢出、卡顿尖峰、脏片段）实机校准 | [design_spec.md](./design_spec.md) / `fixtures/` | M2 | `OPEN` |
-| **Q05** | Windows 开发与构建目标工具链确认（`windows-gnu` vs `windows-msvc`） | `Cargo.toml` / `apps/whylag-desktop` | M1 / M3 | `OPEN` |
+| **Q05** | Windows 开发与构建目标工具链确认（`windows-gnu` vs `windows-msvc`） | `Cargo.toml` / `apps/whylag-desktop` | M1 / M3 | `CLOSED` |
 | **Q06** | `whylag-render` 后端 PNG 长图中文字体选型与分发体积控制 | [design_spec.md](./design_spec.md) / `whylag-render` | M2 | `CLOSED` |
 
 ---
@@ -56,14 +56,14 @@
 - **待验证点**：上述阈值在老显卡、高刷 240Hz 电竞游戏、30~40fps 重负载 3A 游戏与笔记本 PL2->PL1 场景下是否存在误报或漏报。
 - **关闭条件**：在 M1~M2 收集 15~20 份 `fixtures/` 标注样本并完成全量回归校准。
 
-### Q05：Windows 开发与构建目标工具链确认（`windows-gnu` vs `windows-msvc`）
-- **当前现状**：当前本地已安装 `stable-x86_64-pc-windows-gnu`（Rust `1.101.0` + `gcc 13.2.0`）。
-- **Plan 004 真机实测进展（2026-12-27）**：
-  - `windows v0.61.3`（`DXGI`、`PDH`、`Registry`、`Ioctl`、`NtQuerySystemInformation`）与 `zstd-sys` 在 `stable-x86_64-pc-windows-gnu` 下**零错误、零警告编译链接并通过全部 36 项单测与真机探针**，M1 原生采集层无需强制依赖 MSVC。
-- **Plan 005 真机实测进展（2026-12-28）**：
-  - `libloading v0.8.9` 在 `stable-x86_64-pc-windows-gnu` 下动态加载 Intel 官方 MSVC 编译的 `PresentMonAPI2.dll`（API `3.4.0`）并调用全套 `extern "C"` 接口（`pmGetApiVersion`、`pmOpenSessionWithPipe`、`pmGetIntrospectionRoot`、`pmRegisterFrameQuery`、`pmRegisterDynamicQuery`、`pmPollDynamicQuery`）**实测完全兼容、零 ABI 异常**，M1/M2 全链路可稳定使用 `windows-gnu`。
-- **剩余待验证点**：M3 引入 Tauri v2（`webview2-com-sys` 官方要求 MSVC）时是否统一要求开发者切换至 `x86_64-pc-windows-msvc` + Visual Studio C++ Build Tools。
-- **关闭条件**：M3 初始化 Tauri v2 前最终固化。
+### Q05：Windows 开发与构建目标工具链确认（`windows-gnu` vs `windows-msvc`）（`CLOSED`）
+- **最终结论（2026-12-28，Plan 004 / Plan 005 / M3 Tauri v2 探针实测关闭）**：
+  - **本地开发默认采用 `x86_64-pc-windows-gnu`（无需安装 Visual Studio / MSVC Build Tools）**：
+    - `windows v0.61.3`（`DXGI`、`PDH`、`Registry`、`Ioctl`、`NtQuerySystemInformation`、`ETW`）、`zstd-sys`、`resvg v0.45.1` 与 `libloading v0.8.9`（动态调用 Intel 官方 MSVC 编译的 `PresentMonAPI2.dll` `3.4.0`）全部在 `stable-x86_64-pc-windows-gnu`（Rust `1.101.0` + `gcc 13.2.0`）零警告编译并真机通过；
+    - 独立 Tauri v2 探针（`tauri v2.13.1` + `tauri-build v2.8.1` + `wry v0.58.2` + `webview2-com-sys v0.39.1`）在 `stable-x86_64-pc-windows-gnu` 上编译链接通过，`windres.exe` 正常嵌入 `.ico` 资源，实机拉起 Edge WebView2 Runtime `159.0.4402.78` 并完成前端 `invoke` ↔ Rust IPC 往返；`objdump -p` 确认零 `libgcc`/`libstdc++`/`libwinpthread` 运行时依赖，仅需随同目录携带 `WebView2Loader.dll`（157 KiB，由 `webview2-com-sys` 自动复制到输出目录）。
+  - **保留 Release CI 使用 `x86_64-pc-windows-msvc` 的空间**：
+    - 代码、依赖与 `tauri.conf.json` 必须保持对 `windows-gnu` 与 `windows-msvc` 双目标兼容，不写死任何 GNU 专属链接参数或 MSVC 专属假定；
+    - 本地开发与测试可全程使用 `windows-gnu`；后续搭建 GitHub Actions 正式 Release 流水线（`windows-latest`）时，可按需采用 `x86_64-pc-windows-msvc` 以获得静态链接 `WebView2LoaderStatic.lib` 与 Tauri 官方 NSIS/MSI 打包器的完整一等支持。
 
 ### Q06：`whylag-render` 后端 PNG 长图中文字体选型与体积控制（`CLOSED`）
 - **最终结论（2026-12-28，Plan 007 实测关闭）**：
