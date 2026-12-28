@@ -26,7 +26,7 @@
 | **M0** | 工程骨架与文档对齐 | Cargo Workspace 5 个 Crate 骨架、`fixtures/` 规范、`spec/` + `adr/` + `plans/` 对齐 | [001](001-workspace-skeleton-builds-cleanly.md) | `cargo fmt --check`、`cargo check`、`cargo clippy -- -D warnings`、`cargo test` 与 `whylag-cli` 零警告通过 | `DONE` |
 | **M1** | 采集原型与离线回放契约 | `whylag-schema`（`.whylag.jsonl.zst`）+ `whylag-collector-win`（PresentMon SDK v2 + PDH/ETW）+ `whylag-cli` 录制与脱敏 + 15~20 份 `fixtures/` 样本 | [002](002-schema-archive-roundtrip-and-sanitization.md)、[004](004-win-supplemental-collectors-and-cli-probe.md)、[005](005-presentmon-v2-ffi-and-cli-record.md)、[006](006-kernel-etw-disk-hardfault-and-m1-closure.md) | 真机游戏录制无感低开销，生成可校验的脱敏回放包，关闭 `Q01`、`Q02`、`Q05` | `IN PROGRESS` |
 | **M2** | 样本驱动诊断引擎与 PNG 出图 | `whylag-engine`（脏片段清洗、D0~D8 多维证据评分、维度 B 因果吸收链）+ `whylag-render`（`resvg` 高清 PNG 长图） | [003](003-engine-offline-diagnosis-and-counterexamples.md)、[007](007-native-png-diagnosis-card-renderer.md) | `fixtures/` 全样本回归测试通过，CLI 可直接离线分析并导出高清 PNG 求助图，关闭 `Q03`、`Q04`、`Q06` | `IN PROGRESS` |
-| **M3** | Tauri v2 桌面端与 v0.1 发布 | `apps/whylag-desktop` 3 视图 UI、托盘驻留、`RegisterHotKey`、3 秒帧流守卫、本地历史记录与安装包 | [008](008-desktop-shell-offline-workbench-and-png-export.md)（后续接 Plan 009） | 端到端录制->防盲录确认->报告展示->导出长图/回放包跑通并打通 Release 打包 | `IN PROGRESS` |
+| **M3** | Tauri v2 桌面端与 v0.1 发布 | `apps/whylag-desktop` 3 视图 UI、托盘驻留、`RegisterHotKey`、3 秒帧流守卫、本地历史记录与安装包 | [008](008-desktop-shell-offline-workbench-and-png-export.md)、[009](009-desktop-live-recording-hotkey-tray-and-release-ci.md) | 端到端录制->防盲录确认->报告展示->导出长图/回放包跑通并打通 Release 打包 | `IN PROGRESS` |
 | **M4** | v0.2 社区增强 | PawnIO 可选 CPU 测温、防冷缓存受控 A/B 对比、折叠专业时间轴、中英双语 | 待拆解 | 按 v0.1 社区真实样本反馈逐项落地验收 | `TODO` |
 
 ## 计划总表
@@ -41,3 +41,4 @@
 | [006](006-kernel-etw-disk-hardfault-and-m1-closure.md) | 轻量内核 `ETW`（`DiskIO` / `HardFault`）事件采集与 M1 采集层闭环 | M1 | M | Plan 004 / Plan 005 / ADR-0002 | `DONE` |
 | [007](007-native-png-diagnosis-card-renderer.md) | `whylag-render` 后端原生 PNG 诊断长图渲染与 `whylag-cli render` | M2 | M | Plan 002 / Plan 003 | `DONE` |
 | [008](008-desktop-shell-offline-workbench-and-png-export.md) | `apps/whylag-desktop` Tauri v2 桌面端骨架、3 视图离线诊断工作台与高清 PNG 导出 | M3 | L | Plan 003 / Plan 006 / Plan 007 | `DONE` |
+| [009](009-desktop-live-recording-hotkey-tray-and-release-ci.md) | 桌面端实时热键录制（`RegisterHotKey`）、系统托盘驻留、3 秒守卫与 `windows-msvc` Release CI | M3 | L | Plan 005 / Plan 006 / Plan 008 | `IN PROGRESS` |
