@@ -138,6 +138,27 @@ impl ProcessSnapshotCollector {
     }
 }
 
+/// Snapshots all running Windows processes into a `pid -> sanitized_basename` map via
+/// `NtQuerySystemInformation` (works without `OpenProcess`, even for anti-cheat protected processes).
+#[cfg(windows)]
+#[must_use]
+pub fn snapshot_process_names() -> HashMap<u32, String> {
+    let Ok(entries) = query_system_processes() else {
+        return HashMap::new();
+    };
+    entries
+        .into_iter()
+        .map(|e| (e.pid, sanitize_process_name(&e.process_name)))
+        .collect()
+}
+
+/// Returns an empty map on non-Windows targets.
+#[cfg(not(windows))]
+#[must_use]
+pub fn snapshot_process_names() -> HashMap<u32, String> {
+    HashMap::new()
+}
+
 /// Looks up a sanitized executable basename for `pid` via `NtQuerySystemInformation`
 /// (works without `OpenProcess`, even for anti-cheat protected processes).
 #[cfg(windows)]
