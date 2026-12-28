@@ -270,6 +270,29 @@ pub fn merge_gpu_telemetry(
     }
 }
 
+/// Resolves normalized `LUID` identifiers for a `PresentMon` graphics adapter by using its
+/// introspection `LUID` when present, or matching against `DXGI` [`whylag_schema::HardwareProfile`]
+/// adapter names (handling MUX dual-`LUID` laptops where `PresentMon` leaves `p_luid` null).
+#[must_use]
+pub(crate) fn resolve_adapter_luids(
+    dev_luid: Option<&str>,
+    dev_name: &str,
+    hw: &whylag_schema::HardwareProfile,
+) -> Vec<String> {
+    if let Some(luid) = dev_luid {
+        return vec![luid.to_owned()];
+    }
+    let trimmed = dev_name.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    hw.gpus
+        .iter()
+        .filter(|g| g.name.trim().eq_ignore_ascii_case(trimmed))
+        .map(|g| g.pci_bus_id.clone())
+        .collect()
+}
+
 #[cfg(windows)]
 mod win_impl {
     use std::collections::HashMap;
@@ -287,7 +310,7 @@ mod win_impl {
 
     use super::{
         CaptureGuard, PresentMonConnectionMode, RecordConfig, RecordProgress, RecordSummary,
-        merge_gpu_telemetry,
+        merge_gpu_telemetry, resolve_adapter_luids,
     };
     use crate::error::CollectorError;
     use crate::hardware::probe_hardware;
@@ -352,7 +375,7 @@ mod win_impl {
             // Register L1 frame stream and L2 GPU pollers for all discovered graphics adapters.
             session.start_tracking_process(config.target_pid)?;
             let mut frame_stream = session.create_frame_stream(&introspection)?;
-            let mut gpu_pollers = build_gpu_pollers(&session, &introspection);
+            let mut gpu_pollers = build_gpu_pollers(&session, &introspection, &hw);
             let default_gpu_luid = pick_default_gpu_luid(&hw, &introspection);
 
             // Prime L3 process CPU delta baseline.
@@ -426,9 +449,14 @@ mod win_impl {
                 // 2. Poll L2 PresentMon GPU hardware telemetry (~2 Hz).
                 if last_l2.elapsed() >= config.gpu_poll_interval {
                     last_l2 = Instant::now();
-                    for (key, poller) in &mut gpu_pollers {
-                        if let Ok(gpu) = poller.poll(config.target_pid) {
-                            cached_pm_gpu.insert(key.clone(), gpu);
+                    for entry in &mut gpu_pollers {
+                        if let Ok(mut gpu) = entry.poller.poll(config.target_pid) {
+                            if gpu.pci_bus_id.is_none() {
+                                gpu.pci_bus_id.clone_from(&entry.primary_luid);
+                            }
+                            for key in &entry.lookup_keys {
+                                cached_pm_gpu.insert(key.clone(), gpu.clone());
+                            }
                         }
                     }
                 }
@@ -518,17 +546,13 @@ mod win_impl {
             let presentmon_gpu_metrics_count = active_gpu_luid
                 .as_deref()
                 .and_then(|luid| {
+                    let needle = luid.to_ascii_lowercase();
                     gpu_pollers
                         .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case(luid))
-                        .map(|(_, p)| p.metric_count())
+                        .find(|e| e.lookup_keys.iter().any(|k| k == &needle))
+                        .map(|e| e.poller.metric_count())
                 })
-                .or_else(|| {
-                    gpu_pollers
-                        .values()
-                        .map(GpuTelemetryPoller::metric_count)
-                        .max()
-                })
+                .or_else(|| gpu_pollers.iter().map(|e| e.poller.metric_count()).max())
                 .unwrap_or(0);
 
             Ok(RecordSummary {
@@ -587,15 +611,30 @@ mod win_impl {
         }
     }
 
+    struct BoundGpuPoller {
+        poller: GpuTelemetryPoller,
+        primary_luid: Option<String>,
+        lookup_keys: Vec<String>,
+    }
+
     fn build_gpu_pollers(
         session: &PresentMonSession,
         introspection: &IntrospectionInfo,
-    ) -> HashMap<String, GpuTelemetryPoller> {
-        let mut pollers = HashMap::new();
+        hw: &whylag_schema::HardwareProfile,
+    ) -> Vec<BoundGpuPoller> {
+        let mut pollers = Vec::new();
         for dev in introspection.graphics_adapters() {
             if let Ok(poller) = session.create_gpu_poller(introspection, dev, 1000.0) {
-                let key = gpu_device_key(dev);
-                pollers.insert(key, poller);
+                let luids = resolve_adapter_luids(dev.luid.as_deref(), &dev.name, hw);
+                let primary_luid = luids.first().cloned();
+                let mut lookup_keys: Vec<String> =
+                    luids.into_iter().map(|l| l.to_ascii_lowercase()).collect();
+                lookup_keys.push(gpu_device_key(dev));
+                pollers.push(BoundGpuPoller {
+                    poller,
+                    primary_luid,
+                    lookup_keys,
+                });
             }
         }
         pollers
@@ -851,5 +890,53 @@ mod tests {
                 .on_frames(QpcTick::new(start.raw() + QPC_HZ), 10)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn resolves_adapter_luids_by_dxgi_name_when_presentmon_luid_is_absent() {
+        use whylag_schema::{DiskType, GpuAdapterInfo, HardwareProfile};
+
+        let hw = HardwareProfile {
+            cpu_model: "Ryzen".to_owned(),
+            physical_cores: 8,
+            logical_cores: 16,
+            total_ram_mb: 16_384,
+            gpus: vec![
+                GpuAdapterInfo {
+                    name: "NVIDIA GeForce RTX 4060 Laptop GPU".to_owned(),
+                    pci_bus_id: "luid:0x00000000_0x00013C2D".to_owned(),
+                    vram_mb: 7956,
+                    is_uma: false,
+                    is_discrete: true,
+                },
+                GpuAdapterInfo {
+                    name: "NVIDIA GeForce RTX 4060 Laptop GPU".to_owned(),
+                    pci_bus_id: "luid:0x00000000_0x00022932".to_owned(),
+                    vram_mb: 7956,
+                    is_uma: false,
+                    is_discrete: true,
+                },
+            ],
+            display_refresh_hz: Some(165),
+            display_width: Some(2560),
+            display_height: Some(1600),
+            game_disk_type: DiskType::NvmeSsd,
+        };
+
+        let matched = resolve_adapter_luids(None, "NVIDIA GeForce RTX 4060 Laptop GPU", &hw);
+        assert_eq!(
+            matched,
+            vec![
+                "luid:0x00000000_0x00013C2D".to_owned(),
+                "luid:0x00000000_0x00022932".to_owned()
+            ]
+        );
+
+        let direct = resolve_adapter_luids(
+            Some("luid:0x00000000_0x0000ABCD"),
+            "NVIDIA GeForce RTX 4060 Laptop GPU",
+            &hw,
+        );
+        assert_eq!(direct, vec!["luid:0x00000000_0x0000ABCD".to_owned()]);
     }
 }
