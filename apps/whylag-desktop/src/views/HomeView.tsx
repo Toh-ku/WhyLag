@@ -5,15 +5,19 @@ import {
   formatUnixTime,
   type FixtureShortcut,
   type HistorySummary,
+  type RecordingStatus,
   type SystemOverview,
 } from "../types";
 
 interface HomeViewProps {
   overview: SystemOverview | null;
+  recording: RecordingStatus;
   history: HistorySummary[];
   fixtures: FixtureShortcut[];
   hotkey: string;
   busy: boolean;
+  onArmRecording: () => void;
+  onStopOrCancelRecording: () => void;
   onPickArchive: () => void;
   onDiagnoseFixture: (path: string) => void;
   onOpenHistory: (id: string) => void;
@@ -22,10 +26,13 @@ interface HomeViewProps {
 
 export function HomeView({
   overview,
+  recording,
   history,
   fixtures,
   hotkey,
   busy,
+  onArmRecording,
+  onStopOrCancelRecording,
   onPickArchive,
   onDiagnoseFixture,
   onOpenHistory,
@@ -34,6 +41,18 @@ export function HomeView({
   const [showAllHistory, setShowAllHistory] = useState(false);
 
   const visibleHistory = showAllHistory ? history : history.slice(0, 5);
+  const canLiveRecord = Boolean(
+    overview?.presentmon.available && overview.presentmon.service_found,
+  );
+  const isRecordingFlowActive = recording.phase !== "idle";
+
+  const bannerClass = recording.capture_guard_alert
+    ? "recording-banner-alert"
+    : recording.phase === "recording"
+      ? "recording-banner-recording"
+      : recording.phase === "analyzing"
+        ? "recording-banner-analyzing"
+        : "recording-banner-armed";
 
   return (
     <>
@@ -42,64 +61,127 @@ export function HomeView({
           <div>
             <h2 className="hero-heading">开始全面体检</h2>
             <p className="hero-desc">
-              无需注入游戏画面、零反作弊风险。导入离线录制包（
-              <code>.whylag.jsonl.zst</code>
-              ）即可生成人话瓶颈归因、卡顿元凶拆解与一键论坛求助 PNG 长图。
+              零画面注入、零反作弊风险。最小化至系统托盘并在游戏内按{" "}
+              <strong>{hotkey}</strong>{" "}
+              即可低开销录制真机数据，或直接导入离线回放包（
+              <code>.whylag.jsonl.zst</code>）生成诊断卡与求助 PNG 长图。
             </p>
           </div>
           {overview && (
             <span
-              className={`pill ${overview.presentmon.available ? "pill-ok" : "pill-warn"}`}
+              className={`pill ${canLiveRecord ? "pill-ok" : "pill-warn"}`}
               title={overview.presentmon.detail}
             >
               <span
-                className={`dot ${overview.presentmon.available ? "dot-green" : "dot-yellow"}`}
+                className={`dot ${canLiveRecord ? "dot-green" : "dot-yellow"}`}
               />
-              {overview.presentmon.available
+              {canLiveRecord
                 ? `PresentMon v${overview.presentmon.api_version ?? "2"} 就绪`
                 : "离线分析模式"}
             </span>
           )}
         </div>
 
+        {isRecordingFlowActive && (
+          <div className={`recording-banner ${bannerClass}`}>
+            <div className="recording-meta">
+              <span
+                className={`dot dot-pulse ${
+                  recording.capture_guard_alert
+                    ? "dot-red"
+                    : recording.phase === "recording"
+                      ? "dot-green"
+                      : "dot-yellow"
+                }`}
+              />
+              <strong>{recording.status_message}</strong>
+              {recording.target_process && (
+                <span className="pill pill-neutral tabular">
+                  {recording.target_process}
+                  {recording.target_pid ? ` (PID ${recording.target_pid})` : ""}
+                </span>
+              )}
+              {recording.phase === "recording" &&
+                recording.first_frame_captured && (
+                  <span className="pill pill-ok">首帧已确认</span>
+                )}
+              {recording.phase === "recording" &&
+                recording.kernel_etw_active && (
+                  <span className="pill pill-ok">内核 ETW 已开启</span>
+                )}
+            </div>
+            {recording.phase !== "analyzing" && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={onStopOrCancelRecording}
+              >
+                {recording.phase === "recording" ? "停止录制并分析" : "取消待命"}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="hero-cta-row">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={onPickArchive}
-          >
-            {busy ? "正在分析回放包..." : "打开离线回放包体检 (.whylag.jsonl.zst)"}
-          </button>
+          {recording.phase === "idle" ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || !canLiveRecord}
+              title={
+                canLiveRecord
+                  ? `注册全局热键 ${hotkey} 并隐藏至系统托盘`
+                  : overview?.presentmon.detail ?? "请先检查 PresentMon SDK 状态"
+              }
+              onClick={onArmRecording}
+            >
+              准备录制（最小化至托盘，按 {hotkey} 开录）
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={recording.phase === "analyzing"}
+              onClick={onStopOrCancelRecording}
+            >
+              {recording.phase === "armed"
+                ? "取消托盘待命"
+                : recording.phase === "recording"
+                  ? "停止录制并生成报告"
+                  : "正在分析录制数据..."}
+            </button>
+          )}
+
           <button
             type="button"
             className="btn"
-            disabled
-            title="全局热键录制、系统托盘驻留与 3 秒帧流守卫将在 Plan 009 接入"
+            disabled={busy || isRecordingFlowActive}
+            onClick={onPickArchive}
           >
-            实时热键录制（{hotkey} · Plan 009 接入）
+            {busy ? "正在分析回放包..." : "打开离线回放包体检 (.whylag.jsonl.zst)"}
           </button>
         </div>
 
         <div className="steps-grid">
           <div className="step-box">
-            <div className="step-num">Step 1 · 零注入录制</div>
+            <div className="step-num">Step 1 · 托盘零开销待命</div>
             <div className="step-text">
-              通过 CLI <code>whylag-cli record</code> 或下一阶段全局热键{" "}
-              <strong>{hotkey}</strong> 录制 1~3 分钟真实游玩
+              点击【准备录制】自动隐藏至托盘，使用安全 Win32{" "}
+              <code>RegisterHotKey</code> 注册 <strong>{hotkey}</strong>
             </div>
           </div>
           <div className="step-box">
-            <div className="step-num">Step 2 · 多维证据诊断</div>
+            <div className="step-num">Step 2 · 3 秒防盲录守卫</div>
             <div className="step-text">
-              自动过滤切屏/菜单脏片段，交叉验证 GPU / CPU / 显存 / 内存与内核
-              ETW 卡顿事件
+              切入游戏按 <strong>{hotkey}</strong>，首帧确认响“滴”一声，3
+              秒无帧流响三短音立即提醒
             </div>
           </div>
           <div className="step-box">
-            <div className="step-num">Step 3 · 一键求助出图</div>
+            <div className="step-num">Step 3 · 诊断与一键出图</div>
             <div className="step-text">
-              查看主/次因与行动清单，导出 2x 高清脱敏 PNG 长图直接发帖问配置
+              实战 1~3 分钟后再按 <strong>{hotkey}</strong> 结束，自动弹出报告卡并导出
+              2x 高清求助 PNG
             </div>
           </div>
         </div>
@@ -112,7 +194,7 @@ export function HomeView({
                 key={fx.path}
                 type="button"
                 className="fixture-chip"
-                disabled={busy}
+                disabled={busy || isRecordingFlowActive}
                 onClick={() => onDiagnoseFixture(fx.path)}
               >
                 {fx.label}
@@ -145,7 +227,7 @@ export function HomeView({
 
         {visibleHistory.length === 0 ? (
           <div className="empty-state">
-            暂无本地体检记录。点击上方【打开离线回放包体检】即可开始第一次诊断。
+            暂无本地体检记录。点击上方【准备录制】或【打开离线回放包体检】即可开始第一次诊断。
           </div>
         ) : (
           <div className="history-list">

@@ -161,6 +161,21 @@ export interface SmokeStatus {
   smoke_test_mode: boolean;
 }
 
+export type RecordingPhase = "idle" | "armed" | "recording" | "analyzing";
+
+export interface RecordingStatus {
+  phase: RecordingPhase;
+  hotkey: string;
+  target_process: string | null;
+  target_pid: number | null;
+  first_frame_captured: boolean;
+  capture_guard_alert: boolean;
+  kernel_etw_active: boolean;
+  status_message: string;
+  last_error: string | null;
+  completed_history_id: string | null;
+}
+
 export function formatDuration(secs: number): string {
   const safe = Math.max(0, Math.round(secs));
   const mins = Math.floor(safe / 60);

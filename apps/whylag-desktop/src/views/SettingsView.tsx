@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { extractErrorMessage, validateHotkey } from "../api";
 import type { DesktopSettings, SystemOverview } from "../types";
 
 interface SettingsViewProps {
@@ -26,14 +27,22 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<DesktopSettings>(settings);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(settings);
+    setHotkeyError(null);
   }, [settings]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveSettings(draft);
+    try {
+      const canonical = await validateHotkey(draft.hotkey);
+      setHotkeyError(null);
+      onSaveSettings({ ...draft, hotkey: canonical });
+    } catch (err) {
+      setHotkeyError(extractErrorMessage(err));
+    }
   };
 
   return (
@@ -65,15 +74,26 @@ export function SettingsView({
           <div>
             <div className="field-label">启停录制快捷键</div>
             <div className="field-help">
-              默认 F9；避免与游戏内常用功能键冲突（Plan 009 正式注册热键）
+              支持 F1~F12、Insert、Pause、ScrollLock 或 Ctrl/Alt/Shift + 键（默认 F9）
             </div>
+            {hotkeyError && (
+              <div
+                className="field-help"
+                style={{ color: "#fda4af", fontWeight: 600 }}
+              >
+                {hotkeyError}
+              </div>
+            )}
           </div>
           <input
             type="text"
             className="text-input"
             value={draft.hotkey}
-            maxLength={16}
-            onChange={(e) => setDraft({ ...draft, hotkey: e.target.value })}
+            maxLength={24}
+            onChange={(e) => {
+              setHotkeyError(null);
+              setDraft({ ...draft, hotkey: e.target.value });
+            }}
           />
         </div>
 

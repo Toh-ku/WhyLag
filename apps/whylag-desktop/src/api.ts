@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   DesktopSettings,
   ExportResult,
   FixtureShortcut,
   HistoryRecord,
   HistorySummary,
+  RecordingStatus,
   SmokeStatus,
   SystemOverview,
 } from "./types";
@@ -100,4 +102,28 @@ export function getSmokeStatus(): Promise<SmokeStatus> {
 
 export function completeSmokeTest(summary: string): Promise<void> {
   return invoke<void>("complete_smoke_test", { summary });
+}
+
+export function getRecordingStatus(): Promise<RecordingStatus> {
+  return invoke<RecordingStatus>("get_recording_status");
+}
+
+export function armRecording(): Promise<RecordingStatus> {
+  return invoke<RecordingStatus>("arm_recording");
+}
+
+export function stopOrCancelRecording(): Promise<RecordingStatus> {
+  return invoke<RecordingStatus>("stop_or_cancel_recording");
+}
+
+export function validateHotkey(hotkey: string): Promise<string> {
+  return invoke<string>("validate_hotkey", { hotkey });
+}
+
+export function onRecordingStatusChanged(
+  handler: (status: RecordingStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<RecordingStatus>("whylag://recording-status", (event) => {
+    handler(event.payload);
+  });
 }

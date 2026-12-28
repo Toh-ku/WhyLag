@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  armRecording,
   clearHistory,
   completeSmokeTest,
   deleteHistoryEntry,
@@ -7,15 +8,18 @@ import {
   exportReportPng,
   exportSanitizedArchive,
   extractErrorMessage,
+  getRecordingStatus,
   getSettings,
   getSmokeStatus,
   getSystemOverview,
   listBundledFixtures,
   listHistory,
   loadHistoryReport,
+  onRecordingStatusChanged,
   openDataDir,
   pickArchiveAndDiagnose,
   saveSettings,
+  stopOrCancelRecording,
 } from "./api";
 import {
   formatBytes,
@@ -23,6 +27,7 @@ import {
   type FixtureShortcut,
   type HistoryRecord,
   type HistorySummary,
+  type RecordingStatus,
   type SystemOverview,
 } from "./types";
 import { HomeView } from "./views/HomeView";
@@ -44,9 +49,23 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   presentmon_sdk_dir: null,
 };
 
+const DEFAULT_RECORDING: RecordingStatus = {
+  phase: "idle",
+  hotkey: "F9",
+  target_process: null,
+  target_pid: null,
+  first_frame_captured: false,
+  capture_guard_alert: false,
+  kernel_etw_active: false,
+  status_message: "就绪",
+  last_error: null,
+  completed_history_id: null,
+};
+
 export function App() {
   const [view, setView] = useState<ActiveView>("home");
   const [overview, setOverview] = useState<SystemOverview | null>(null);
+  const [recording, setRecording] = useState<RecordingStatus>(DEFAULT_RECORDING);
   const [history, setHistory] = useState<HistorySummary[]>([]);
   const [fixtures, setFixtures] = useState<FixtureShortcut[]>([]);
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_SETTINGS);
@@ -54,35 +73,39 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  const lastCompletedIdRef = useRef<string | null>(null);
+
   const showToast = useCallback((kind: ToastMessage["kind"], text: string) => {
     setToast({ kind, text });
   }, []);
 
   const refreshInitialData = useCallback(async () => {
-    const [sys, hist, cfg, fx] = await Promise.all([
+    const [sys, hist, cfg, fx, rec] = await Promise.all([
       getSystemOverview(),
       listHistory(),
       getSettings(),
       listBundledFixtures(),
+      getRecordingStatus(),
     ]);
     setOverview(sys);
     setHistory(hist);
     setSettings(cfg);
     setFixtures(fx);
-    return { sys, hist, cfg, fx };
+    setRecording(rec);
+    return { sys, hist, cfg, fx, rec };
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [{ sys, hist, fx }, smoke] = await Promise.all([
+        const [{ sys, hist, fx, rec }, smoke] = await Promise.all([
           refreshInitialData(),
           getSmokeStatus(),
         ]);
         if (!cancelled && smoke.smoke_test_mode) {
           await completeSmokeTest(
-            `overview=${sys.total_ram_mb}MiB;history=${hist.length};fixtures=${fx.length}`,
+            `overview=${sys.total_ram_mb}MiB;history=${hist.length};fixtures=${fx.length};rec=${rec.phase}`,
           );
         }
       } catch (err) {
@@ -95,6 +118,86 @@ export function App() {
       cancelled = true;
     };
   }, [refreshInitialData, showToast]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let active = true;
+
+    onRecordingStatusChanged((status) => {
+      if (!active) return;
+      setRecording(status);
+
+      if (status.last_error) {
+        showToast("error", status.last_error);
+      }
+
+      if (
+        status.completed_history_id &&
+        status.completed_history_id !== lastCompletedIdRef.current
+      ) {
+        lastCompletedIdRef.current = status.completed_history_id;
+        const completedId = status.completed_history_id;
+        void (async () => {
+          try {
+            const [updated, record] = await Promise.all([
+              listHistory(),
+              loadHistoryReport(completedId),
+            ]);
+            if (!active) return;
+            setHistory(updated);
+            setActiveRecord(record);
+            setView("report");
+            showToast(
+              "success",
+              `实机录制完成，已生成《${record.report.game_name}》诊断报告。`,
+            );
+          } catch (err) {
+            if (active) {
+              showToast("error", extractErrorMessage(err));
+            }
+          }
+        })();
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime.
+      });
+
+    return () => {
+      active = false;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, [showToast]);
+
+  const handleArmRecording = async () => {
+    setToast(null);
+    try {
+      const next = await armRecording();
+      setRecording(next);
+      showToast("info", next.status_message);
+    } catch (err) {
+      showToast("error", extractErrorMessage(err));
+    }
+  };
+
+  const handleStopOrCancelRecording = async () => {
+    try {
+      const next = await stopOrCancelRecording();
+      setRecording(next);
+      showToast("info", next.status_message);
+    } catch (err) {
+      showToast("error", extractErrorMessage(err));
+    }
+  };
 
   const handlePickArchive = async () => {
     setBusy(true);
@@ -314,10 +417,13 @@ export function App() {
       {view === "home" && (
         <HomeView
           overview={overview}
+          recording={recording}
           history={history}
           fixtures={fixtures}
           hotkey={settings.hotkey}
           busy={busy}
+          onArmRecording={handleArmRecording}
+          onStopOrCancelRecording={handleStopOrCancelRecording}
           onPickArchive={handlePickArchive}
           onDiagnoseFixture={handleDiagnoseFixture}
           onOpenHistory={handleOpenHistory}
