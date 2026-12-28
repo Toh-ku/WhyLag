@@ -1,14 +1,15 @@
 //! CLI entrypoint for `WhyLag` (hardware probe, live `PresentMon` recording, and offline diagnosis).
 
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use whylag_engine::analyze_archive_default;
-use whylag_render as _;
+use whylag_render::{RenderConfig, render_report_to_png_file, render_report_to_svg};
 #[cfg(windows)]
 use whylag_schema::MetricValue;
-use whylag_schema::read_archive_from_path;
+use whylag_schema::{DiagnosisReport, read_archive_from_path};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -31,6 +32,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "probe" => run_probe(&args[1..]),
         "record" => run_record(&args[1..]),
         "analyze" => run_analyze(&args[1..]),
+        "render" => run_render(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -47,19 +49,198 @@ fn print_usage() {
     println!("Usage:");
     println!("  whylag-cli probe [--pid <PID>] [--secs <SECONDS>]");
     println!(
-        "  whylag-cli record --pid <PID> [--secs <SECONDS>] [--out <FILE>] [--sdk-dir <DIR>] [--system-service] [--analyze]"
+        "  whylag-cli record --pid <PID> [--secs <SECONDS>] [--out <FILE>] [--sdk-dir <DIR>] [--system-service] [--analyze] [--png <PNG_PATH>]"
     );
-    println!("  whylag-cli analyze <ARCHIVE_PATH>");
+    println!("  whylag-cli analyze <ARCHIVE_PATH> [--png <PNG_PATH>]");
+    println!(
+        "  whylag-cli render <ARCHIVE_PATH> [--out <PNG_PATH>] [--svg-out <SVG_PATH>] [--scale <FACTOR>]"
+    );
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AnalyzeCliArgs {
+    archive_path: PathBuf,
+    png_out: Option<PathBuf>,
+}
+
+fn parse_analyze_args(args: &[String]) -> Result<AnalyzeCliArgs, String> {
+    let mut archive_path: Option<PathBuf> = None;
+    let mut png_out: Option<PathBuf> = None;
+    let mut idx = 0usize;
+
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--png" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--png`".to_owned())?;
+                png_out = Some(PathBuf::from(val));
+            }
+            arg if arg.starts_with('-') => {
+                return Err(format!("unknown `analyze` argument `{arg}`"));
+            }
+            path_arg => {
+                if archive_path.is_some() {
+                    return Err(format!("unexpected extra positional argument `{path_arg}`"));
+                }
+                archive_path = Some(PathBuf::from(path_arg));
+            }
+        }
+        idx += 1;
+    }
+
+    let archive_path =
+        archive_path.ok_or_else(|| "missing <ARCHIVE_PATH> for `analyze`".to_owned())?;
+    Ok(AnalyzeCliArgs {
+        archive_path,
+        png_out,
+    })
 }
 
 fn run_analyze(args: &[String]) -> Result<(), String> {
-    let Some(path_arg) = args.first() else {
-        return Err("missing <ARCHIVE_PATH> for `analyze`".to_owned());
-    };
-    analyze_archive_path(Path::new(path_arg))
+    let parsed = parse_analyze_args(args)?;
+    let report = analyze_archive_path(&parsed.archive_path)?;
+    if let Some(png_path) = &parsed.png_out {
+        export_png_card(&report, png_path, &RenderConfig::default())?;
+    }
+    Ok(())
 }
 
-fn analyze_archive_path(path: &Path) -> Result<(), String> {
+#[derive(Debug, Clone, PartialEq)]
+struct RenderCliArgs {
+    archive_path: PathBuf,
+    out: PathBuf,
+    svg_out: Option<PathBuf>,
+    scale: f32,
+}
+
+fn default_png_path_for_archive(archive_path: &Path) -> PathBuf {
+    let name = archive_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("whylag_report");
+    let stem = name
+        .strip_suffix(".whylag.jsonl.zst")
+        .or_else(|| name.strip_suffix(".whylag.jsonl"))
+        .or_else(|| name.strip_suffix(".zst"))
+        .unwrap_or(name);
+    let png_name = format!("{stem}.png");
+    archive_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from(&png_name), |parent| parent.join(&png_name))
+}
+
+fn parse_render_args(args: &[String]) -> Result<RenderCliArgs, String> {
+    let mut archive_path: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut svg_out: Option<PathBuf> = None;
+    let mut scale: f32 = 2.0;
+    let mut idx = 0usize;
+
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--out" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--out`".to_owned())?;
+                out = Some(PathBuf::from(val));
+            }
+            "--svg-out" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--svg-out`".to_owned())?;
+                svg_out = Some(PathBuf::from(val));
+            }
+            "--scale" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--scale`".to_owned())?;
+                scale = val
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid `--scale` value `{val}`"))?;
+                if !scale.is_finite() || !(0.5..=4.0).contains(&scale) {
+                    return Err("`--scale` must be between 0.5 and 4.0".to_owned());
+                }
+            }
+            arg if arg.starts_with('-') => {
+                return Err(format!("unknown `render` argument `{arg}`"));
+            }
+            path_arg => {
+                if archive_path.is_some() {
+                    return Err(format!("unexpected extra positional argument `{path_arg}`"));
+                }
+                archive_path = Some(PathBuf::from(path_arg));
+            }
+        }
+        idx += 1;
+    }
+
+    let archive_path =
+        archive_path.ok_or_else(|| "missing <ARCHIVE_PATH> for `render`".to_owned())?;
+    let out = out.unwrap_or_else(|| default_png_path_for_archive(&archive_path));
+
+    Ok(RenderCliArgs {
+        archive_path,
+        out,
+        svg_out,
+        scale,
+    })
+}
+
+fn run_render(args: &[String]) -> Result<(), String> {
+    let parsed = parse_render_args(args)?;
+    let archive = read_archive_from_path(&parsed.archive_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", parsed.archive_path.display()))?;
+    let report = analyze_archive_default(&archive).map_err(|e| format!("diagnosis failed: {e}"))?;
+
+    let config = RenderConfig {
+        scale: parsed.scale,
+        ..RenderConfig::default()
+    };
+
+    if let Some(svg_path) = &parsed.svg_out {
+        let svg = render_report_to_svg(&report, &config)
+            .map_err(|e| format!("SVG render failed: {e}"))?;
+        if let Some(parent) = svg_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create directory `{}`: {e}", parent.display()))?;
+        }
+        fs::write(svg_path, svg)
+            .map_err(|e| format!("failed to write `{}`: {e}", svg_path.display()))?;
+        println!("SVG saved: {}", svg_path.display());
+    }
+
+    export_png_card(&report, &parsed.out, &config)?;
+    Ok(())
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn export_png_card(
+    report: &DiagnosisReport,
+    path: &Path,
+    config: &RenderConfig,
+) -> Result<(), String> {
+    let rendered = render_report_to_png_file(report, config, path)
+        .map_err(|e| format!("PNG render failed: {e}"))?;
+    let kib = (rendered.bytes.len() as f64) / 1024.0;
+    println!(
+        "PNG saved: {} ({}x{} px, {:.1} KiB)",
+        path.display(),
+        rendered.width,
+        rendered.height,
+        kib
+    );
+    Ok(())
+}
+
+fn analyze_archive_path(path: &Path) -> Result<DiagnosisReport, String> {
     let archive = read_archive_from_path(path)
         .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
     let report = analyze_archive_default(&archive).map_err(|e| format!("diagnosis failed: {e}"))?;
@@ -115,7 +296,7 @@ fn analyze_archive_path(path: &Path) -> Result<(), String> {
         }
     }
 
-    Ok(())
+    Ok(report)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +307,7 @@ struct RecordCliArgs {
     sdk_dir: Option<PathBuf>,
     system_service: bool,
     analyze: bool,
+    png_out: Option<PathBuf>,
 }
 
 fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
@@ -135,6 +317,7 @@ fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
     let mut sdk_dir: Option<PathBuf> = None;
     let mut system_service = false;
     let mut analyze = false;
+    let mut png_out: Option<PathBuf> = None;
     let mut idx = 0usize;
 
     while idx < args.len() {
@@ -175,6 +358,14 @@ fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
                     .ok_or_else(|| "missing value after `--sdk-dir`".to_owned())?;
                 sdk_dir = Some(PathBuf::from(val));
             }
+            "--png" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--png`".to_owned())?;
+                png_out = Some(PathBuf::from(val));
+                analyze = true;
+            }
             "--system-service" => system_service = true,
             "--analyze" => analyze = true,
             other => return Err(format!("unknown `record` argument `{other}`")),
@@ -192,6 +383,7 @@ fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
         sdk_dir,
         system_service,
         analyze,
+        png_out,
     })
 }
 
@@ -311,7 +503,10 @@ fn run_record(args: &[String]) -> Result<(), String> {
                 parsed.pid
             );
         } else {
-            analyze_archive_path(&summary.output_path)?;
+            let report = analyze_archive_path(&summary.output_path)?;
+            if let Some(png_path) = &parsed.png_out {
+                export_png_card(&report, png_path, &RenderConfig::default())?;
+            }
         }
     }
 
@@ -604,6 +799,40 @@ mod tests {
         );
         assert!(full.system_service);
         assert!(full.analyze);
+        assert_eq!(full.png_out, None);
+
+        let with_png = parse_record_args(&to_args(&["--pid", "123", "--png", "card.png"]))
+            .expect("png implies analyze");
+        assert!(with_png.analyze);
+        assert_eq!(with_png.png_out, Some(PathBuf::from("card.png")));
+    }
+
+    #[test]
+    fn parses_render_and_analyze_args_with_defaults() {
+        let render = parse_render_args(&to_args(&["demo.whylag.jsonl.zst"])).expect("render");
+        assert_eq!(render.archive_path, PathBuf::from("demo.whylag.jsonl.zst"));
+        assert_eq!(render.out, PathBuf::from("demo.png"));
+        assert!((render.scale - 2.0).abs() < 1e-6);
+
+        let custom = parse_render_args(&to_args(&[
+            "trace.whylag.jsonl.zst",
+            "--out",
+            "out/card.png",
+            "--svg-out",
+            "out/card.svg",
+            "--scale",
+            "1.5",
+        ]))
+        .expect("custom render");
+        assert_eq!(custom.out, PathBuf::from("out/card.png"));
+        assert_eq!(custom.svg_out, Some(PathBuf::from("out/card.svg")));
+        assert!((custom.scale - 1.5).abs() < 1e-6);
+        assert!(parse_render_args(&to_args(&["a.zst", "--scale", "9.0"])).is_err());
+
+        let analyze = parse_analyze_args(&to_args(&["demo.whylag.jsonl.zst", "--png", "out.png"]))
+            .expect("analyze with png");
+        assert_eq!(analyze.archive_path, PathBuf::from("demo.whylag.jsonl.zst"));
+        assert_eq!(analyze.png_out, Some(PathBuf::from("out.png")));
     }
 
     #[test]
