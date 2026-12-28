@@ -1,12 +1,14 @@
-//! CLI entrypoint for `WhyLag` (hardware probe, offline diagnosis, and regression verification).
+//! CLI entrypoint for `WhyLag` (hardware probe, live `PresentMon` recording, and offline diagnosis).
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use whylag_engine::analyze_archive_default;
 use whylag_render as _;
-use whylag_schema::{MetricValue, read_archive_from_path};
+#[cfg(windows)]
+use whylag_schema::MetricValue;
+use whylag_schema::read_archive_from_path;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -27,6 +29,7 @@ fn run(args: &[String]) -> Result<(), String> {
 
     match cmd {
         "probe" => run_probe(&args[1..]),
+        "record" => run_record(&args[1..]),
         "analyze" => run_analyze(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
@@ -43,6 +46,9 @@ fn print_usage() {
     println!("WhyLag CLI (whylag-cli)");
     println!("Usage:");
     println!("  whylag-cli probe [--pid <PID>] [--secs <SECONDS>]");
+    println!(
+        "  whylag-cli record --pid <PID> [--secs <SECONDS>] [--out <FILE>] [--sdk-dir <DIR>] [--system-service] [--analyze]"
+    );
     println!("  whylag-cli analyze <ARCHIVE_PATH>");
 }
 
@@ -50,8 +56,11 @@ fn run_analyze(args: &[String]) -> Result<(), String> {
     let Some(path_arg) = args.first() else {
         return Err("missing <ARCHIVE_PATH> for `analyze`".to_owned());
     };
-    let path = PathBuf::from(path_arg);
-    let archive = read_archive_from_path(&path)
+    analyze_archive_path(Path::new(path_arg))
+}
+
+fn analyze_archive_path(path: &Path) -> Result<(), String> {
+    let archive = read_archive_from_path(path)
         .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
     let report = analyze_archive_default(&archive).map_err(|e| format!("diagnosis failed: {e}"))?;
 
@@ -107,6 +116,245 @@ fn run_analyze(args: &[String]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecordCliArgs {
+    pid: u32,
+    secs: u64,
+    out: PathBuf,
+    sdk_dir: Option<PathBuf>,
+    system_service: bool,
+    analyze: bool,
+}
+
+fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
+    let mut pid: Option<u32> = None;
+    let mut secs: u64 = 30;
+    let mut out: Option<PathBuf> = None;
+    let mut sdk_dir: Option<PathBuf> = None;
+    let mut system_service = false;
+    let mut analyze = false;
+    let mut idx = 0usize;
+
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--pid" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--pid`".to_owned())?;
+                pid = Some(
+                    val.parse::<u32>()
+                        .map_err(|_| format!("invalid `--pid` value `{val}`"))?,
+                );
+            }
+            "--secs" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--secs`".to_owned())?;
+                secs = val
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid `--secs` value `{val}`"))?;
+                if secs == 0 || secs > 600 {
+                    return Err("`--secs` must be between 1 and 600".to_owned());
+                }
+            }
+            "--out" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--out`".to_owned())?;
+                out = Some(PathBuf::from(val));
+            }
+            "--sdk-dir" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--sdk-dir`".to_owned())?;
+                sdk_dir = Some(PathBuf::from(val));
+            }
+            "--system-service" => system_service = true,
+            "--analyze" => analyze = true,
+            other => return Err(format!("unknown `record` argument `{other}`")),
+        }
+        idx += 1;
+    }
+
+    let pid = pid.ok_or_else(|| "missing required `--pid <PID>` for `record`".to_owned())?;
+    let out = out.unwrap_or_else(|| PathBuf::from(format!("whylag_pid_{pid}.whylag.jsonl.zst")));
+
+    Ok(RecordCliArgs {
+        pid,
+        secs,
+        out,
+        sdk_dir,
+        system_service,
+        analyze,
+    })
+}
+
+#[cfg(windows)]
+fn resolve_default_sdk_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(dir) = explicit {
+        if dir.is_dir() {
+            return Ok(dir);
+        }
+        return Err(format!(
+            "specified `--sdk-dir` does not exist or is not a directory: `{}`",
+            dir.display()
+        ));
+    }
+
+    if let Ok(env_dir) = env::var("WHYLAG_PRESENTMON_SDK_DIR") {
+        let p = PathBuf::from(env_dir);
+        if p.is_dir() {
+            return Ok(p);
+        }
+    }
+
+    let mut candidates = vec![PathBuf::from("third_party").join("presentmon-sdk")];
+    if let Ok(exe) = env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        candidates.push(exe_dir.join("presentmon-sdk"));
+        candidates.push(exe_dir.to_path_buf());
+    }
+
+    for candidate in candidates {
+        if candidate.join("PresentMonAPI2.dll").is_file()
+            || candidate.join("PresentMonAPI2Loader.dll").is_file()
+        {
+            return Ok(candidate);
+        }
+    }
+
+    Err(
+        "PresentMon SDK v2 directory not found. Place `PresentMonAPI2.dll` and `PresentMonService.exe` in `third_party/presentmon-sdk/` or pass `--sdk-dir <DIR>`."
+            .to_owned(),
+    )
+}
+
+#[cfg(windows)]
+fn run_record(args: &[String]) -> Result<(), String> {
+    use std::time::Duration;
+
+    use whylag_collector_win::{
+        PresentMonConnectionMode, RecordConfig, RecordProgress, SessionRecorder,
+    };
+
+    let parsed = parse_record_args(args)?;
+    let sdk_dir = resolve_default_sdk_dir(parsed.sdk_dir)?;
+
+    let connection = if parsed.system_service {
+        PresentMonConnectionMode::SystemService { sdk_dir }
+    } else {
+        PresentMonConnectionMode::PrivateService { sdk_dir }
+    };
+
+    let config = RecordConfig::new(
+        parsed.pid,
+        Duration::from_secs(parsed.secs),
+        &parsed.out,
+        connection,
+    );
+
+    println!(
+        "=== WhyLag Live Recorder ===\nTarget PID: {} | Duration: {}s | Mode: {} | Output: {}",
+        parsed.pid,
+        parsed.secs,
+        if parsed.system_service {
+            "System PresentMonService"
+        } else {
+            "Private PresentMonService"
+        },
+        parsed.out.display()
+    );
+
+    let pid = parsed.pid;
+    let summary = SessionRecorder::record(&config, |progress| match progress {
+        RecordProgress::Started {
+            target,
+            presentmon_version,
+            gpu_adapter_count,
+        } => {
+            println!(
+                "Connected:  {} (PID {}) | PresentMon API {} | {} GPU adapter(s) detected",
+                target.process_name,
+                target.pid,
+                presentmon_version.as_deref().unwrap_or("unknown"),
+                gpu_adapter_count
+            );
+            println!("Recording... (3s capture guard active)");
+        }
+        RecordProgress::FirstFrameCaptured { latency_ms } => {
+            println!("[Capture Guard OK] First frame captured in {latency_ms:.0} ms.");
+        }
+        RecordProgress::CaptureGuardAlert { elapsed_secs } => {
+            eprintln!(
+                "[Capture Guard ALERT] No Present frames received from PID {pid} after {elapsed_secs:.1}s. Verify PID is the active 3D rendering process (not a launcher) and the game is rendering."
+            );
+        }
+    })
+    .map_err(|err| format_record_error(&err))?;
+
+    println!("\n=== Recording Complete ===");
+    println!("Archive:    {}", summary.output_path.display());
+    println!(
+        "Process:    {} (PID {})",
+        summary.target.process_name, summary.target.pid
+    );
+    println!(
+        "Active GPU: {} ({}) [{} PresentMon GPU metrics]",
+        summary.active_gpu_name.as_deref().unwrap_or("unknown"),
+        summary.active_gpu_luid.as_deref().unwrap_or("no LUID"),
+        summary.presentmon_gpu_metrics_count
+    );
+    println!(
+        "Records:    {} frames | {} telemetry samples | {} markers | {:.1}s elapsed",
+        summary.frame_count, summary.telemetry_count, summary.marker_count, summary.elapsed_secs
+    );
+    if summary.capture_guard_triggered {
+        println!(
+            "Warning:    3s capture guard triggered (no frames arrived within initial 3 seconds)."
+        );
+    }
+
+    if parsed.analyze {
+        println!();
+        if summary.frame_count == 0 {
+            eprintln!(
+                "Skipping instant analysis: 0 frames were captured for PID {}.",
+                parsed.pid
+            );
+        } else {
+            analyze_archive_path(&summary.output_path)?;
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(windows)]
+fn format_record_error(err: &whylag_collector_win::CollectorError) -> String {
+    use whylag_collector_win::CollectorError;
+
+    match err {
+        CollectorError::PermissionDenied { context, detail } => format!(
+            "permission denied during {context}: {detail}\nHint: re-run this command from an Administrator PowerShell terminal, add your user to the `Performance Log Users` group, or pass `--system-service` if Intel PresentMonService is already installed as a Windows service."
+        ),
+        CollectorError::DllLoad { path, message } => format!(
+            "failed to load PresentMon SDK DLL from `{path}`: {message}\nHint: pass `--sdk-dir <DIR>` pointing to `PresentMonAPI2.dll` / `PresentMonAPI2Loader.dll`."
+        ),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(not(windows))]
+fn run_record(args: &[String]) -> Result<(), String> {
+    let _ = parse_record_args(args)?;
+    Err("`record` is only supported on Windows".to_owned())
 }
 
 #[cfg(windows)]
@@ -293,5 +541,58 @@ fn fmt_metric(metric: MetricValue<f64>, unit: &str) -> String {
     match metric {
         MetricValue::Available(v) => format!("{v:.1}{unit}"),
         MetricValue::Unavailable => "Unavailable".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to_args(slice: &[&str]) -> Vec<String> {
+        slice.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_record_args_with_defaults_and_flags() {
+        let minimal = parse_record_args(&to_args(&["--pid", "4242"])).expect("minimal args");
+        assert_eq!(minimal.pid, 4242);
+        assert_eq!(minimal.secs, 30);
+        assert_eq!(
+            minimal.out,
+            PathBuf::from("whylag_pid_4242.whylag.jsonl.zst")
+        );
+        assert!(!minimal.system_service);
+        assert!(!minimal.analyze);
+
+        let full = parse_record_args(&to_args(&[
+            "--pid",
+            "9999",
+            "--secs",
+            "45",
+            "--out",
+            "sample.whylag.jsonl.zst",
+            "--sdk-dir",
+            "third_party/presentmon-sdk",
+            "--system-service",
+            "--analyze",
+        ]))
+        .expect("full args");
+        assert_eq!(full.pid, 9999);
+        assert_eq!(full.secs, 45);
+        assert_eq!(full.out, PathBuf::from("sample.whylag.jsonl.zst"));
+        assert_eq!(
+            full.sdk_dir,
+            Some(PathBuf::from("third_party/presentmon-sdk"))
+        );
+        assert!(full.system_service);
+        assert!(full.analyze);
+    }
+
+    #[test]
+    fn rejects_missing_pid_or_invalid_duration() {
+        assert!(parse_record_args(&to_args(&["--secs", "10"])).is_err());
+        assert!(parse_record_args(&to_args(&["--pid", "100", "--secs", "0"])).is_err());
+        assert!(parse_record_args(&to_args(&["--pid", "100", "--secs", "999"])).is_err());
+        assert!(parse_record_args(&to_args(&["--pid", "100", "--bogus"])).is_err());
     }
 }
