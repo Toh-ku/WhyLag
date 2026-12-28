@@ -6,6 +6,7 @@
 node_modules/
 dist/
 .pnpm-store/
+apps/whylag-desktop/src-tauri/gen/
 
 # Local recordings & generated reports (keep tracked fixtures only)
 *.whylag.jsonl
@@ -13,6 +14,7 @@ dist/
 !fixtures/**/*.whylag.jsonl.zst
 *.png
 !docs/**/*.png
+!apps/whylag-desktop/src-tauri/icons/*.png
 
 # OS & Editors
 .DS_Store

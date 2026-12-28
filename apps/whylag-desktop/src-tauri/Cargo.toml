@@ -1,0 +1,21 @@
+[package]
+name = "whylag-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "WhyLag Tauri v2 desktop shell for offline game stutter diagnosis and PNG card export"
+
+[lib]
+name = "whylag_desktop_lib"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+
+[lints]
+workspace = true
