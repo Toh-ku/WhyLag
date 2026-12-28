@@ -278,6 +278,7 @@ fn run_record(args: &[String]) -> Result<(), String> {
             target,
             presentmon_version,
             gpu_adapter_count,
+            kernel_etw_status,
         } => {
             println!(
                 "Connected:  {} (PID {}) | PresentMon API {} | {} GPU adapter(s) detected",
@@ -286,6 +287,7 @@ fn run_record(args: &[String]) -> Result<(), String> {
                 presentmon_version.as_deref().unwrap_or("unknown"),
                 gpu_adapter_count
             );
+            print_kernel_etw_status(&kernel_etw_status);
             println!("Recording... (3s capture guard active)");
         }
         RecordProgress::FirstFrameCaptured { latency_ms } => {
@@ -299,27 +301,7 @@ fn run_record(args: &[String]) -> Result<(), String> {
     })
     .map_err(|err| format_record_error(&err))?;
 
-    println!("\n=== Recording Complete ===");
-    println!("Archive:    {}", summary.output_path.display());
-    println!(
-        "Process:    {} (PID {})",
-        summary.target.process_name, summary.target.pid
-    );
-    println!(
-        "Active GPU: {} ({}) [{} PresentMon GPU metrics]",
-        summary.active_gpu_name.as_deref().unwrap_or("unknown"),
-        summary.active_gpu_luid.as_deref().unwrap_or("no LUID"),
-        summary.presentmon_gpu_metrics_count
-    );
-    println!(
-        "Records:    {} frames | {} telemetry samples | {} markers | {:.1}s elapsed",
-        summary.frame_count, summary.telemetry_count, summary.marker_count, summary.elapsed_secs
-    );
-    if summary.capture_guard_triggered {
-        println!(
-            "Warning:    3s capture guard triggered (no frames arrived within initial 3 seconds)."
-        );
-    }
+    print_record_summary(&summary);
 
     if parsed.analyze {
         println!();
@@ -334,6 +316,46 @@ fn run_record(args: &[String]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(windows)]
+fn print_kernel_etw_status(status: &whylag_collector_win::KernelEtwStatus) {
+    use whylag_collector_win::KernelEtwStatus;
+
+    match status {
+        KernelEtwStatus::Active => println!("Kernel ETW: Active (DiskIO + HardFault)"),
+        KernelEtwStatus::Degraded { reason } => println!("Kernel ETW: Degraded ({reason})"),
+        KernelEtwStatus::Disabled => println!("Kernel ETW: Disabled"),
+    }
+}
+
+#[cfg(windows)]
+fn print_record_summary(summary: &whylag_collector_win::RecordSummary) {
+    println!("\n=== Recording Complete ===");
+    println!("Archive:    {}", summary.output_path.display());
+    println!(
+        "Process:    {} (PID {})",
+        summary.target.process_name, summary.target.pid
+    );
+    println!(
+        "Active GPU: {} ({}) [{} PresentMon GPU metrics]",
+        summary.active_gpu_name.as_deref().unwrap_or("unknown"),
+        summary.active_gpu_luid.as_deref().unwrap_or("no LUID"),
+        summary.presentmon_gpu_metrics_count
+    );
+    println!(
+        "Records:    {} frames | {} telemetry samples | {} kernel ETW events | {} markers | {:.1}s elapsed",
+        summary.frame_count,
+        summary.telemetry_count,
+        summary.kernel_event_count,
+        summary.marker_count,
+        summary.elapsed_secs
+    );
+    if summary.capture_guard_triggered {
+        println!(
+            "Warning:    3s capture guard triggered (no frames arrived within initial 3 seconds)."
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -590,5 +612,136 @@ mod tests {
         assert!(parse_record_args(&to_args(&["--pid", "100", "--secs", "0"])).is_err());
         assert!(parse_record_args(&to_args(&["--pid", "100", "--secs", "999"])).is_err());
         assert!(parse_record_args(&to_args(&["--pid", "100", "--bogus"])).is_err());
+    }
+
+    #[cfg(windows)]
+    fn make_etw_test_header(freq: std::num::NonZeroU64) -> whylag_schema::TraceHeader {
+        use whylag_schema::{
+            DiskType, GpuAdapterInfo, HardwareProfile, SCHEMA_VERSION, TargetProcessInfo,
+            TraceHeader,
+        };
+
+        TraceHeader {
+            schema_version: SCHEMA_VERSION,
+            collector_version: "0.1.0".to_owned(),
+            presentmon_version: Some("3.4.0".to_owned()),
+            qpc_frequency_hz: freq,
+            hardware: HardwareProfile {
+                cpu_model: "Test CPU".to_owned(),
+                physical_cores: 8,
+                logical_cores: 16,
+                total_ram_mb: 16_384,
+                gpus: vec![GpuAdapterInfo {
+                    name: "Test GPU".to_owned(),
+                    pci_bus_id: "luid:0x00000000_0x00010000".to_owned(),
+                    vram_mb: 8_192,
+                    is_uma: false,
+                    is_discrete: true,
+                }],
+                display_refresh_hz: Some(144),
+                display_width: Some(2560),
+                display_height: Some(1440),
+                game_disk_type: DiskType::Hdd,
+            },
+            target: TargetProcessInfo {
+                pid: 4242,
+                process_name: "game.exe".to_owned(),
+                display_name: None,
+            },
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn etw_aggregator_events_drive_engine_dimension_b_attribution() {
+        use std::num::NonZeroU64;
+
+        use whylag_collector_win::etw::{DecodedDiskIo, EtwEventAggregator, EtwFilterConfig};
+        use whylag_collector_win::kernel_event_to_telemetry_sample;
+        use whylag_schema::{
+            FrameSample, FrameType, PresentMode, QpcTick, StutterCause, TraceArchive,
+        };
+
+        const QPC_HZ: u64 = 10_000_000;
+        let freq = NonZeroU64::new(QPC_HZ).expect("non-zero");
+        let base = 1_000_000u64;
+        let step = QPC_HZ / 60;
+
+        let frames = (0..=(25 * 60))
+            .map(|i| {
+                let disp_ms = if i == 10 * 60 || i == 16 * 60 {
+                    85.0
+                } else {
+                    16.6
+                };
+                FrameSample {
+                    qpc_tick: QpcTick::new(base + i * step),
+                    process_id: 4242,
+                    ms_between_presents: disp_ms,
+                    ms_between_display_change: Some(disp_ms),
+                    ms_gpu_busy: Some(12.0),
+                    ms_cpu_busy: Some(5.0),
+                    ms_cpu_wait: Some(11.0),
+                    dropped: false,
+                    present_mode: PresentMode::HardwareIndependentFlip,
+                    frame_type: FrameType::Rendered,
+                }
+            })
+            .collect();
+
+        let mut agg = EtwEventAggregator::new(4242, freq, EtwFilterConfig::default());
+        let mut telemetry = Vec::new();
+
+        // Inject a 55 ms DiskIO read 20 ms before the stutter at t=10s.
+        let disk_qpc = QpcTick::new(base + 10 * QPC_HZ - (QPC_HZ / 50));
+        let disk_ev = agg
+            .ingest_disk_io(
+                disk_qpc,
+                Some(4242),
+                r"D:\Games\game.exe",
+                DecodedDiskIo {
+                    disk_number: 0,
+                    transfer_size: 512 * 1024,
+                    high_res_response_ticks: 550_000,
+                    issuing_thread_id: Some(99),
+                },
+            )
+            .expect("disk spike retained");
+        telemetry.push(kernel_event_to_telemetry_sample(disk_ev));
+
+        // Inject 20 target HardFault events in a 20 ms burst right before the stutter at t=16s.
+        let fault_base = base + 16 * QPC_HZ - (QPC_HZ / 25);
+        for k in 0..20u64 {
+            let _ = agg.ingest_hard_fault(
+                QpcTick::new(fault_base + k * (QPC_HZ / 1_000)),
+                Some(4242),
+                r"D:\Games\game.exe",
+            );
+        }
+        for ev in agg.flush_all() {
+            telemetry.push(kernel_event_to_telemetry_sample(ev));
+        }
+
+        let archive = TraceArchive {
+            header: make_etw_test_header(freq),
+            frames,
+            telemetry,
+            markers: Vec::new(),
+        };
+
+        let report = analyze_archive_default(&archive).expect("diagnosis succeeds");
+        assert_eq!(report.metrics.total_stutters, 2);
+        assert!(
+            report
+                .stutter_breakdown
+                .iter()
+                .any(|s| s.cause == StutterCause::DiskReadLatency && s.count == 1)
+        );
+        assert!(
+            report
+                .stutter_breakdown
+                .iter()
+                .any(|s| s.cause == StutterCause::RamPaging && s.count == 1)
+        );
     }
 }

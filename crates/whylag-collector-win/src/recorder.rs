@@ -7,10 +7,11 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use whylag_schema::{GpuTelemetry, QpcTick, TargetProcessInfo};
+use whylag_schema::{GpuTelemetry, QpcTick, TargetProcessInfo, TelemetrySample};
 
 #[cfg(not(windows))]
 use crate::error::CollectorError;
+use crate::etw::TimestampedKernelEvent;
 
 /// Default timeout for the 3-second frame capture guard (`3s Capture Guard`).
 pub const DEFAULT_CAPTURE_GUARD_TIMEOUT: Duration = Duration::from_secs(3);
@@ -34,6 +35,20 @@ pub enum PresentMonConnectionMode {
     },
 }
 
+/// Status of the optional lightweight Windows kernel `ETW` (`DiskIO` / `HardFault`) collector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KernelEtwStatus {
+    /// Kernel `ETW` system logger session is running and capturing `DiskIO` / `HardFault` events.
+    Active,
+    /// Kernel `ETW` could not start (e.g. non-Administrator terminal); recording continues cleanly.
+    Degraded {
+        /// Human-readable reason for graceful degradation.
+        reason: String,
+    },
+    /// Kernel `ETW` was explicitly disabled via [`RecordConfig`].
+    Disabled,
+}
+
 /// Configuration for one [`SessionRecorder`] capture run.
 #[derive(Debug, Clone)]
 pub struct RecordConfig {
@@ -53,6 +68,8 @@ pub struct RecordConfig {
     pub gpu_poll_interval: Duration,
     /// Maximum number of non-game background CPU spikes stored per telemetry tick.
     pub top_background_processes: usize,
+    /// Whether to attempt starting lightweight kernel `ETW` (`DiskIO` / `HardFault`) capture.
+    pub enable_kernel_etw: bool,
     /// Optional sanitized display title stored in `TraceHeader::target`.
     pub display_name: Option<String>,
 }
@@ -75,6 +92,7 @@ impl RecordConfig {
             telemetry_interval: DEFAULT_TELEMETRY_INTERVAL,
             gpu_poll_interval: DEFAULT_GPU_POLL_INTERVAL,
             top_background_processes: 3,
+            enable_kernel_etw: true,
             display_name: None,
         }
     }
@@ -91,6 +109,8 @@ pub enum RecordProgress {
         presentmon_version: Option<String>,
         /// Number of `PresentMon` GPU adapters discovered.
         gpu_adapter_count: usize,
+        /// Whether lightweight kernel `ETW` (`DiskIO` / `HardFault`) started or degraded.
+        kernel_etw_status: KernelEtwStatus,
     },
     /// First `Present` frame arrived from the target process within the capture guard window.
     FirstFrameCaptured {
@@ -119,10 +139,14 @@ pub struct RecordSummary {
     pub active_gpu_luid: Option<String>,
     /// Number of `PresentMon` GPU telemetry metrics actively polled.
     pub presentmon_gpu_metrics_count: usize,
+    /// Lightweight kernel `ETW` (`DiskIO` / `HardFault`) status during this session.
+    pub kernel_etw_status: KernelEtwStatus,
     /// Total [`whylag_schema::FrameSample`] records written.
     pub frame_count: u64,
-    /// Total [`whylag_schema::TelemetrySample`] records written.
+    /// Total periodic [`whylag_schema::TelemetrySample`] records written.
     pub telemetry_count: u64,
+    /// Total millisecond-aligned kernel `ETW` stutter events written.
+    pub kernel_event_count: u64,
     /// Total [`whylag_schema::SessionMarker`] records written.
     pub marker_count: u64,
     /// Total wall/QPC elapsed recording seconds.
@@ -270,6 +294,21 @@ pub fn merge_gpu_telemetry(
     }
 }
 
+/// Converts a millisecond-aligned [`TimestampedKernelEvent`] into a standalone
+/// [`TelemetrySample`] so `whylag-engine` Dimension B can slice it within `[-150ms, +50ms]`
+/// without waiting for the 200ms periodic polling grid.
+#[must_use]
+pub fn kernel_event_to_telemetry_sample(ev: TimestampedKernelEvent) -> TelemetrySample {
+    TelemetrySample {
+        qpc_tick: ev.qpc_tick,
+        gpu: None,
+        cpu: None,
+        memory: None,
+        background_spikes: Vec::new(),
+        kernel_events: vec![ev.event],
+    }
+}
+
 /// Resolves normalized `LUID` identifiers for a `PresentMon` graphics adapter by using its
 /// introspection `LUID` when present, or matching against `DXGI` [`whylag_schema::HardwareProfile`]
 /// adapter names (handling MUX dual-`LUID` laptops where `PresentMon` leaves `p_luid` null).
@@ -309,10 +348,12 @@ mod win_impl {
     };
 
     use super::{
-        CaptureGuard, PresentMonConnectionMode, RecordConfig, RecordProgress, RecordSummary,
-        merge_gpu_telemetry, resolve_adapter_luids,
+        CaptureGuard, KernelEtwStatus, PresentMonConnectionMode, RecordConfig, RecordProgress,
+        RecordSummary, kernel_event_to_telemetry_sample, merge_gpu_telemetry,
+        resolve_adapter_luids,
     };
     use crate::error::CollectorError;
+    use crate::etw::{EtwFilterConfig, KernelEtwCollector};
     use crate::hardware::probe_hardware;
     use crate::presentmon::{
         GpuTelemetryPoller, IntrospectionDevice, IntrospectionInfo, PresentMonSession,
@@ -378,6 +419,34 @@ mod win_impl {
             let mut gpu_pollers = build_gpu_pollers(&session, &introspection, &hw);
             let default_gpu_luid = pick_default_gpu_luid(&hw, &introspection);
 
+            // Start optional lightweight kernel ETW (DiskIO / HardFault), degrading gracefully
+            // when running without Administrator privileges.
+            let (mut kernel_etw, kernel_etw_status) = if config.enable_kernel_etw {
+                match KernelEtwCollector::start(
+                    config.target_pid,
+                    clock.frequency_hz(),
+                    EtwFilterConfig::default(),
+                ) {
+                    Ok(collector) => (Some(collector), KernelEtwStatus::Active),
+                    Err(CollectorError::PermissionDenied { .. }) => (
+                        None,
+                        KernelEtwStatus::Degraded {
+                            reason:
+                                "requires Administrator privileges for kernel DiskIO/HardFault ETW"
+                                    .to_owned(),
+                        },
+                    ),
+                    Err(err) => (
+                        None,
+                        KernelEtwStatus::Degraded {
+                            reason: err.to_string(),
+                        },
+                    ),
+                }
+            } else {
+                (None, KernelEtwStatus::Disabled)
+            };
+
             // Prime L3 process CPU delta baseline.
             let _ = supplemental.sample(Some(config.target_pid), config.top_background_processes);
 
@@ -393,6 +462,7 @@ mod win_impl {
                 target: target.clone(),
                 presentmon_version: pm_version_str.clone(),
                 gpu_adapter_count: gpu_pollers.len(),
+                kernel_etw_status: kernel_etw_status.clone(),
             });
 
             let mut guard = CaptureGuard::new(
@@ -402,6 +472,7 @@ mod win_impl {
             );
             let mut frame_count = 0u64;
             let mut telemetry_count = 0u64;
+            let mut kernel_event_count = 0u64;
             let mut cached_pm_gpu: HashMap<String, GpuTelemetry> = HashMap::new();
             let mut active_gpu_luid = default_gpu_luid.clone();
             let mut last_present_mode: Option<PresentMode> = None;
@@ -444,6 +515,15 @@ mod win_impl {
 
                 if let Some(elapsed_secs) = guard.check_timeout(now_qpc) {
                     on_progress(RecordProgress::CaptureGuardAlert { elapsed_secs });
+                }
+
+                // 1b. Drain millisecond-aligned kernel ETW DiskIO / HardFault events.
+                if let Some(etw) = &kernel_etw {
+                    for ev in etw.drain_events() {
+                        let sample = kernel_event_to_telemetry_sample(ev);
+                        writer.write_record(&TraceRecord::Telemetry(sample))?;
+                        kernel_event_count += 1;
+                    }
                 }
 
                 // 2. Poll L2 PresentMon GPU hardware telemetry (~2 Hz).
@@ -517,6 +597,14 @@ mod win_impl {
                 }
             }
 
+            if let Some(etw) = kernel_etw.take() {
+                for ev in etw.stop_and_drain() {
+                    let sample = kernel_event_to_telemetry_sample(ev);
+                    writer.write_record(&TraceRecord::Telemetry(sample))?;
+                    kernel_event_count += 1;
+                }
+            }
+
             writer.write_record(&TraceRecord::SessionMarker(SessionMarker {
                 qpc_tick: end_qpc,
                 event: MarkerEvent::RecordingStopped,
@@ -562,8 +650,10 @@ mod win_impl {
                 active_gpu_name,
                 active_gpu_luid,
                 presentmon_gpu_metrics_count,
+                kernel_etw_status,
                 frame_count,
                 telemetry_count,
+                kernel_event_count,
                 marker_count,
                 elapsed_secs,
                 capture_guard_triggered: guard.triggered_alert(),

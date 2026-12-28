@@ -26,7 +26,8 @@ pub use presentmon_ffi::{PmVersion, PresentMonApi};
 pub use process::{ProcessSnapshotCollector, compute_cpu_delta_pct};
 pub use qpc::QpcClock;
 pub use recorder::{
-    CaptureGuard, CaptureGuardState, PresentMonConnectionMode, RecordConfig, RecordProgress,
-    RecordSummary, SessionRecorder, merge_gpu_telemetry,
+    CaptureGuard, CaptureGuardState, KernelEtwStatus, PresentMonConnectionMode, RecordConfig,
+    RecordProgress, RecordSummary, SessionRecorder, kernel_event_to_telemetry_sample,
+    merge_gpu_telemetry,
 };
 pub use supplemental::SupplementalCollector;
