@@ -10,6 +10,7 @@ pub mod presentmon;
 pub mod presentmon_ffi;
 pub mod process;
 pub mod qpc;
+pub mod recorder;
 pub mod supplemental;
 
 pub use error::CollectorError;
@@ -22,4 +23,8 @@ pub use presentmon::{
 pub use presentmon_ffi::{PmVersion, PresentMonApi};
 pub use process::{ProcessSnapshotCollector, compute_cpu_delta_pct};
 pub use qpc::QpcClock;
+pub use recorder::{
+    CaptureGuard, CaptureGuardState, PresentMonConnectionMode, RecordConfig, RecordProgress,
+    RecordSummary, SessionRecorder, merge_gpu_telemetry,
+};
 pub use supplemental::SupplementalCollector;

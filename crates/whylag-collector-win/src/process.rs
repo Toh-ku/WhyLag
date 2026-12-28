@@ -138,6 +138,18 @@ impl ProcessSnapshotCollector {
     }
 }
 
+/// Looks up a sanitized executable basename for `pid` via `NtQuerySystemInformation`
+/// (works without `OpenProcess`, even for anti-cheat protected processes).
+#[cfg(windows)]
+#[must_use]
+pub(crate) fn find_process_name_by_pid(pid: u32) -> Option<String> {
+    let entries = query_system_processes().ok()?;
+    entries
+        .into_iter()
+        .find(|e| e.pid == pid)
+        .map(|e| sanitize_process_name(&e.process_name))
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn query_system_processes() -> Result<Vec<RawProcessEntry>, CollectorError> {
