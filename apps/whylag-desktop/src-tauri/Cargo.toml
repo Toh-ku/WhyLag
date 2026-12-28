@@ -14,8 +14,17 @@ name = "whylag_desktop_lib"
 tauri-build.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
+thiserror.workspace = true
+whylag-engine.workspace = true
+whylag-render.workspace = true
+whylag-schema.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+whylag-collector-win.workspace = true
 
 [lints]
 workspace = true
