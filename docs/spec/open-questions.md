@@ -50,6 +50,9 @@
 
 ### Q04：诊断引擎初始经验阈值实机校准
 - **当前假设**：[design_spec.md](./design_spec.md) 中暂定的阈值（如 `GPU_Bound_Ratio >= 0.85 / <= 0.65`、专用显存 `> 92%` 且 `Shared Usage > 512MB`、卡顿 `max(33.3ms, 2.5 × RollingMedian_1s)`、静态菜单过滤 `> 3s`）为初步经验值。
+- **首批真机样本校准发现（2026-12-28，`fixtures/d4-ram-paging/2026-12-28-ue-rtx4060-16g-ram-paging.whylag.jsonl.zst`）**：
+  1. **16 GB Windows 11 机器的内存换页门槛**：实测内存在 **88.3%~89.8%** 时系统已发生剧烈硬分页（`\Memory\Page Reads/sec` 高达 `2336~4595/s`），当前硬阈值 `ram_used_ratio_min = 0.90` 使 `t=11.57s` 的 `159.5 ms` 大卡顿（`89.8% RAM` + `4088/s` 硬分页）落入 `NoHardwareAnomaly`；后续多样本校准时需评估放宽卡顿切片的 `RamPaging` 内存门槛（如 `>= 85%` 配合高硬分页/ETW `HardFault`）；
+  2. **NVIDIA 消费级显卡的 PresentMon 传感器子集**：RTX 4060 Laptop 上 PresentMon v2.6.1 未导出 `GPUTemperatureLimited`、`GPUPowerLimited`、`GPUSustainedPowerLimit`（全部降级为 `Unavailable`），导致满血运行的 `GpuBound`（2595 MHz / 104~116 W）诚实降级为 `Medium` 置信度；待收集多卡样本后评估是否保留保守降级或引入基于频率/功耗分布的辅助校验。
 - **待验证点**：上述阈值在老显卡、高刷 240Hz 电竞游戏、30~40fps 重负载 3A 游戏与笔记本 PL2->PL1 场景下是否存在误报或漏报。
 - **关闭条件**：在 M1~M2 收集 15~20 份 `fixtures/` 标注样本并完成全量回归校准。
 
