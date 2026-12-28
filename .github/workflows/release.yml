@@ -11,6 +11,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  PRESENTMON_VERSION: "2.6.1"
+  PRESENTMON_MSI_URL: "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-v2.6.1.msi"
+  PRESENTMON_MSI_SHA256: "8638d2331265f7e2637ff96e648bed2134cba79f80fa85e40d48371584c7ade6"
 
 jobs:
   build-windows-msvc:
@@ -42,18 +45,126 @@ jobs:
           rustc --version
           cargo --version
       - uses: Swatinem/rust-cache@v2
+      - name: Fetch and stage Intel PresentMon SDK v2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $workDir = Join-Path $env:RUNNER_TEMP "presentmon-v$($env:PRESENTMON_VERSION)"
+          $msiPath = Join-Path $workDir "PresentMon-v$($env:PRESENTMON_VERSION).msi"
+          $extractDir = Join-Path $workDir 'extracted'
+          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+
+          Invoke-WebRequest -Uri $env:PRESENTMON_MSI_URL -OutFile $msiPath
+          $actualHash = (Get-FileHash -Path $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $env:PRESENTMON_MSI_SHA256.ToLowerInvariant()) {
+            throw "SHA256 mismatch for PresentMon MSI: expected $($env:PRESENTMON_MSI_SHA256), got $actualHash"
+          }
+
+          $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/a', "`"$msiPath`"", '/qn', "TARGETDIR=`"$extractDir`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "msiexec /a failed with exit code $($proc.ExitCode)"
+          }
+
+          $stageDir = Join-Path $PWD 'apps\whylag-desktop\src-tauri\resources\presentmon-sdk'
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          foreach ($required in @('PresentMonAPI2.dll', 'PresentMonService.exe')) {
+            $matches = @(Get-ChildItem -Path $extractDir -Recurse -File -Filter $required)
+            if ($matches.Count -eq 0) {
+              throw "Required PresentMon binary '$required' not found inside extracted MSI"
+            }
+            Copy-Item -Path $matches[0].FullName -Destination (Join-Path $stageDir $required) -Force
+          }
+
+          $optionalLoader = Get-ChildItem -Path $extractDir -Recurse -File -Filter 'PresentMonAPI2Loader.dll' | Select-Object -First 1
+          if ($optionalLoader) {
+            Copy-Item -Path $optionalLoader.FullName -Destination (Join-Path $stageDir 'PresentMonAPI2Loader.dll') -Force
+          }
+
+          Get-ChildItem -Path $stageDir | Format-Table Name, Length -AutoSize
       - name: Build whylag-cli (MSVC release)
         run: cargo build --release -p whylag-cli --target x86_64-pc-windows-msvc
       - name: Build whylag-desktop portable & installers (MSVC release)
         working-directory: apps/whylag-desktop
         run: pnpm dlx @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc
+      - name: Package portable zip and SHA256SUMS
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'v0.1.0-dev' }
+          $outDir = Join-Path $PWD 'dist-release'
+          $portableRoot = Join-Path $env:RUNNER_TEMP "WhyLag-$tag-windows-x64-portable"
+          $portableSdkDir = Join-Path $portableRoot 'presentmon-sdk'
+
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $outDir, $portableRoot
+          New-Item -ItemType Directory -Force -Path $outDir, $portableSdkDir | Out-Null
+
+          Copy-Item 'target\x86_64-pc-windows-msvc\release\whylag-desktop.exe' $portableRoot -Force
+          Copy-Item 'target\x86_64-pc-windows-msvc\release\whylag-cli.exe' $portableRoot -Force
+          Copy-Item 'apps\whylag-desktop\src-tauri\resources\presentmon-sdk\*' $portableSdkDir -Force
+          Copy-Item 'LICENSE' $portableRoot -Force
+          Copy-Item 'THIRD_PARTY_NOTICES.md' $portableRoot -Force
+
+          $zipPath = Join-Path $outDir "WhyLag-$tag-windows-x64-portable.zip"
+          Compress-Archive -Path $portableRoot -DestinationPath $zipPath -CompressionLevel Optimal
+
+          foreach ($f in (Get-ChildItem 'target\x86_64-pc-windows-msvc\release\bundle\nsis\*.exe' -ErrorAction SilentlyContinue)) {
+            Copy-Item $f.FullName $outDir -Force
+          }
+          foreach ($f in (Get-ChildItem 'target\x86_64-pc-windows-msvc\release\bundle\msi\*.msi' -ErrorAction SilentlyContinue)) {
+            Copy-Item $f.FullName $outDir -Force
+          }
+
+          $artifacts = @(Get-ChildItem -Path $outDir -File | Sort-Object Name)
+          if ($artifacts.Count -lt 2) {
+            throw "Expected portable zip and at least one installer in $outDir, found $($artifacts.Count)"
+          }
+
+          $sums = foreach ($file in $artifacts) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path $outDir 'SHA256SUMS.txt'), $sums)
+
+          Get-ChildItem -Path $outDir | Format-Table Name, Length -AutoSize
+          Get-Content (Join-Path $outDir 'SHA256SUMS.txt')
       - name: Upload Windows MSVC release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: whylag-windows-x64-msvc
-          path: |
-            target/x86_64-pc-windows-msvc/release/whylag-cli.exe
-            target/x86_64-pc-windows-msvc/release/whylag-desktop.exe
-            target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-            target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-          if-no-files-found: warn
+          path: dist-release/*
+          if-no-files-found: error
+      - name: Create Draft GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $isPrerelease = $tag -match '-'
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $template = @'
+          ## WhyLag（为啥卡）__TAG__
+
+          面向 Windows 玩家的源代码可用（`MITNC-1.0` / MIT + No Claude）游戏卡顿与硬件瓶颈诊断工具：零游戏注入、不触发反作弊、100% 本地离线。
+
+          ### 下载说明（开箱即用）
+          - **安装版（推荐）**：下载 `*_x64-setup.exe`（NSIS）或 `*_x64_*.msi` 安装即可使用；
+          - **免安装便携版**：下载 `WhyLag-__TAG__-windows-x64-portable.zip` 解压后直接双击 `whylag-desktop.exe`（同包附带 `whylag-cli.exe`）；
+          - 安装包与便携版均已内置官方 **Intel PresentMon SDK v2 (__PM_VER__)**（MIT 协议），无需额外下载依赖。
+
+          ### 首次使用注意事项
+          1. **Windows SmartScreen 提示**：本版本尚未购买商业代码签名证书，首次运行可能弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可（也可对照 `SHA256SUMS.txt` 校验文件完整性）。
+          2. **反作弊 / 提权全屏游戏快捷键**：若游戏以管理员权限运行导致游戏内按 `F9` 无响应，请在首页或设置页点击 **以管理员身份重启** 后再待命录制。
+          3. **隐私与协议**：工具 100% 本地运行、无联网遥测，导出的高清长图与 `.whylag.jsonl.zst` 回放包均强制脱敏；本项目采用 **MIT + NO CLAUDE License（`MITNC-1.0`）**，第三方组件版权见包内 `THIRD_PARTY_NOTICES.md`。
+          '@
+          $notes = $template.Replace('__TAG__', $tag).Replace('__PM_VER__', $env:PRESENTMON_VERSION)
+          [System.IO.File]::WriteAllText($notesPath, $notes, [System.Text.UTF8Encoding]::new($false))
+
+          $files = @(Get-ChildItem -Path 'dist-release' -File | Sort-Object Name | ForEach-Object { $_.FullName })
+          $ghArgs = @('release', 'create', $tag) + $files + @('--draft', '--title', "WhyLag $tag", '--notes-file', $notesPath)
+          if ($isPrerelease) {
+            $ghArgs += '--prerelease'
+          }
+          & gh @ghArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release create failed with exit code $LASTEXITCODE"
+          }

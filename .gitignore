@@ -27,3 +27,6 @@ Thumbs.db
 *.swo
 
 third_party/
+dist-release/
+apps/whylag-desktop/src-tauri/resources/presentmon-sdk/*.dll
+apps/whylag-desktop/src-tauri/resources/presentmon-sdk/*.exe
