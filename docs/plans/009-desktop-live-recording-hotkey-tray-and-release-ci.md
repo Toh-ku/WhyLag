@@ -138,6 +138,8 @@ target\debug\whylag-desktop.exe --smoke-test
   - `GlobalHotkeyListener` 严格使用 Win32 `RegisterHotKey` / `UnregisterHotKey`，并在受限沙箱令牌下将 `E_ACCESSDENIED (0x80070005)` 结构化映射为 `CollectorError::PermissionDenied`；
   - `cargo build -p whylag-desktop --features custom-protocol` 构建产物实机运行 `target\debug\whylag-desktop.exe --smoke-test` 通过，输出 `WHYLAG_DESKTOP_SMOKE_OK: overview=15583MiB;history=0;fixtures=2;rec=idle`（退出码 `0`）；
   - 全 Workspace 77 项测试零警告通过，前端产物体积 `253.37 kB`（gzip `78.90 kB`）。
-- **手工真机联调提示**：
-  - 可在普通 Windows 桌面终端执行 `cargo run -p whylag-desktop --features custom-protocol`，点击【准备录制】切入任意 3D 游戏按 `F9` 开录并听“滴”声确认，1~3 分钟后再按 `F9` 验证自动回弹报告卡与一键导出 2x PNG 长图；
+- **手工真机联调与后续修复记录（2026-12-28，Windows 11 + 《鸣潮》全屏独占）**：
+  - 真机实测发现：当《鸣潮》（带 ACE 反作弊 / 提权运行）处于全屏独占前台时，普通权限启动的 `whylag-desktop.exe` 会被 Windows UIPI 拦截 `RegisterHotKey`（`WM_HOTKEY`），以管理员身份运行后 `F9` 实时录制闭环即刻正常；
+  - 已补充提交 `7c6dba1` 与 `b42338c`：落地只读 `TokenElevation` 检测、首页/设置页透明权限状态提示与标准 UAC 一键【以管理员身份重启】（`ShellExecuteW("runas")`），并同步修复私有服务管道单调递增命名、回调放锁后刷新托盘/事件、重复待命先释放旧热键三处并发隐患（全 Workspace 79 项测试全通过）；
+  - **已确认分层权限策略（已同步回写 `prd.md` 与 `design_spec.md`）**：v0.1 坚持“默认普通权限 + 按需透明提权”（不写死 `requireAdministrator`）；若后续社区反馈提权游戏用户对 UAC 敏感，在 v0.2 增量补齐“选进程直录（免热键）”模式，并视发布阶段推进 `PresentMonService` 服务特权分离与签名 `UIAccess`。
   - 后续可按真实玩家场景继续补充 `fixtures/` 样本推进 `Q03`/`Q04` 阈值校准，并在发布首个 `v0.1.0` Tag 时触发 `.github/workflows/release.yml`（`windows-msvc`）验证官方 NSIS/MSI 安装包构建。
