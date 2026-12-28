@@ -535,3 +535,79 @@ fn real_fixture_d4_ram_paging_with_d5_gpu_bound_regression() {
     assert!(report.hardware_summary.contains("7956 MiB"));
     assert!(report.hardware_summary.contains("15583 MiB RAM"));
 }
+
+#[test]
+fn real_fixture_d4_ram_paging_with_qpc_aligned_kernel_etw_regression() {
+    use std::path::Path;
+    use whylag_schema::read_archive_from_path;
+
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .join("fixtures")
+        .join("d4-ram-paging")
+        .join("2026-12-28-ue-rtx4060-16g-ram-paging-etw.whylag.jsonl.zst");
+
+    let archive = read_archive_from_path(&fixture_path).expect("ETW fixture loads and validates");
+
+    // Verify real kernel ETW events exist and share the exact QPC clock domain with frames.
+    let min_frame_qpc = archive
+        .frames
+        .iter()
+        .map(|f| f.qpc_tick.raw())
+        .min()
+        .expect("frames present");
+    let max_frame_qpc = archive
+        .frames
+        .iter()
+        .map(|f| f.qpc_tick.raw())
+        .max()
+        .expect("frames present");
+    let margin = archive.header.qpc_frequency_hz.get().saturating_mul(2);
+
+    let mut disk_events = 0usize;
+    let mut target_hard_faults = 0u32;
+    for sample in &archive.telemetry {
+        if sample.kernel_events.is_empty() {
+            continue;
+        }
+        assert!(
+            sample.qpc_tick.raw() >= min_frame_qpc.saturating_sub(margin)
+                && sample.qpc_tick.raw() <= max_frame_qpc.saturating_add(margin),
+            "kernel ETW qpc_tick {} outside frame QPC domain [{min_frame_qpc}, {max_frame_qpc}]",
+            sample.qpc_tick.raw()
+        );
+        for ev in &sample.kernel_events {
+            match ev {
+                KernelStutterEvent::DiskIo { .. } => disk_events += 1,
+                KernelStutterEvent::HardFault {
+                    count,
+                    is_target_process: true,
+                    ..
+                } => target_hard_faults = target_hard_faults.saturating_add(*count),
+                KernelStutterEvent::HardFault { .. } => {}
+            }
+        }
+    }
+    assert!(disk_events > 0, "expected captured kernel DiskIo events");
+    assert!(
+        target_hard_faults > 1_000,
+        "expected captured target HardFault events"
+    );
+
+    let report = analyze_archive_default(&archive).expect("ETW fixture diagnoses cleanly");
+    assert_eq!(report.game_name, "Client-Win64-Shipping.exe");
+    assert_eq!(report.primary.kind, BottleneckKind::RamPaging);
+    assert_eq!(report.primary.confidence, Confidence::High);
+    assert_eq!(
+        report.secondary.as_ref().map(|s| s.kind),
+        Some(BottleneckKind::GpuBound)
+    );
+    assert!(
+        report
+            .stutter_breakdown
+            .iter()
+            .any(|s| s.cause == StutterCause::RamPaging && s.count > 0)
+    );
+}

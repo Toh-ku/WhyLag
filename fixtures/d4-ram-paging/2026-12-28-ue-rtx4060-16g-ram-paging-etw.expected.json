@@ -1,0 +1,15 @@
+{
+  "fixture": "2026-12-28-ue-rtx4060-16g-ram-paging-etw.whylag.jsonl.zst",
+  "captured_at": "2026-12-28",
+  "host_summary": "AMD Ryzen 9 7940HX + NVIDIA GeForce RTX 4060 Laptop GPU (7956 MiB) + 15583 MiB RAM + NVMe SSD @ 2560x1600",
+  "scenario": "Real 3D UE game capture (Client-Win64-Shipping.exe) with live Administrator kernel ETW (DiskIO + HardFault) aligned to raw QPC timestamps under severe 16 GB RAM thrashing (93.8%-98.1% RAM, 7378/s median page reads, 39,658 target game hard faults across 30s) plus RTX 4060 compute pressure.",
+  "sanitization": "All 28 non-system third-party background process names anonymized to bg_app_01.exe..bg_app_28.exe; only target game and standard Windows OS/driver/collector process names retained.",
+  "expected": {
+    "primary_kind": "ram_paging",
+    "primary_min_confidence": "high",
+    "secondary_kind": "gpu_bound",
+    "frame_gen_detected": false,
+    "expected_stutter_causes": ["ram_paging"],
+    "requires_qpc_aligned_kernel_etw": true
+  }
+}
