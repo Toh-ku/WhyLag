@@ -21,6 +21,7 @@ whylag-engine = { path = "crates/whylag-engine" }
 whylag-render = { path = "crates/whylag-render" }
 whylag-collector-win = { path = "crates/whylag-collector-win" }
 
+libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -40,7 +41,9 @@ features = [
     "Win32_System_Performance",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
+    "Win32_UI_WindowsAndMessaging",
 ]
 
 [workspace.lints.rust]

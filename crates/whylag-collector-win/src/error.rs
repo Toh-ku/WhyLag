@@ -32,6 +32,51 @@ pub enum CollectorError {
         status: u32,
     },
 
+    /// Loading a `PresentMon` dynamic library or resolving one of its exported symbols failed.
+    #[error("failed to load PresentMon library `{path}`: {message}")]
+    DllLoad {
+        /// Library path or module name that failed to load.
+        path: String,
+        /// Underlying loader error description.
+        message: String,
+    },
+
+    /// A `PresentMon` C API call returned a non-success `PM_STATUS`.
+    #[error("PresentMon API `{api}` failed with {status_name} ({status})")]
+    PresentMon {
+        /// Name of the `PresentMon` C API function that failed.
+        api: &'static str,
+        /// Raw `PM_STATUS` code.
+        status: i32,
+        /// Symbolic `PM_STATUS` name when recognized.
+        status_name: &'static str,
+    },
+
+    /// Launching or handshaking with a private `PresentMonService.exe` instance failed.
+    #[error("PresentMon private service error: {message}")]
+    ServiceLaunch {
+        /// Detailed reason for the failure.
+        message: String,
+    },
+
+    /// Telemetry collection failed due to missing Windows privileges (Administrator or
+    /// `Performance Log Users` membership required for ETW / `PresentMonService`).
+    #[error("insufficient privileges for `{context}`: {detail}")]
+    PermissionDenied {
+        /// Operation that lacked privileges.
+        context: &'static str,
+        /// Human-readable remediation guidance.
+        detail: String,
+    },
+
+    /// Schema validation or trace archive encoding failed.
+    #[error("trace schema error: {0}")]
+    Schema(#[from] whylag_schema::SchemaError),
+
+    /// Filesystem I/O error while recording a trace archive.
+    #[error("recorder I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
     /// Attempted to invoke a Windows-only collector on a non-Windows target.
     #[error("collector is only supported on Windows")]
     UnsupportedPlatform,

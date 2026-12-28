@@ -12,6 +12,7 @@ thiserror.workspace = true
 whylag-schema.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+libloading.workspace = true
 windows.workspace = true
 
 [lints]

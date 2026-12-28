@@ -6,6 +6,7 @@
 pub mod error;
 pub mod hardware;
 pub mod pdh;
+pub mod presentmon_ffi;
 pub mod process;
 pub mod qpc;
 pub mod supplemental;
@@ -13,6 +14,7 @@ pub mod supplemental;
 pub use error::CollectorError;
 pub use hardware::probe_hardware;
 pub use pdh::{PdhCollector, PdhSample, effective_cpu_freq_mhz, parse_gpu_process_instance};
+pub use presentmon_ffi::{PmVersion, PresentMonApi};
 pub use process::{ProcessSnapshotCollector, compute_cpu_delta_pct};
 pub use qpc::QpcClock;
 pub use supplemental::SupplementalCollector;
