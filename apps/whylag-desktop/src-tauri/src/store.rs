@@ -9,12 +9,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use whylag_schema::{Confidence, DiagnosisReport, SeverityLight, contains_personal_path};
+use whylag_schema::{
+    Confidence, DiagnosisReport, SeverityLight, contains_personal_path, read_archive_from_path,
+    validate_archive,
+};
 
 use crate::error::DesktopError;
 
 /// Maximum number of diagnosis runs retained in local history per `prd.md`.
 pub const MAX_HISTORY_ENTRIES: usize = 20;
+
+/// Maximum number of failed-diagnosis sanitized archives retained in `failed-captures/` per `ADR-0004`.
+pub const MAX_FAILED_CAPTURES: usize = 5;
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -277,7 +283,7 @@ impl LocalStore {
         Ok(index)
     }
 
-    /// Removes all stored diagnosis history entries and their files.
+    /// Removes all stored diagnosis history entries, their files, and retained failed captures.
     ///
     /// # Errors
     ///
@@ -287,12 +293,62 @@ impl LocalStore {
         for item in &index {
             self.remove_entry_files(&item.id);
         }
+        if let Ok(entries) = fs::read_dir(self.failed_captures_dir()) {
+            for entry in entries.flatten() {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
         self.write_index(&[])
+    }
+
+    /// Validates and retains a sanitized `.whylag.jsonl.zst` archive whose post-capture diagnosis
+    /// failed (`ADR-0004`), enforcing the bounded [`MAX_FAILED_CAPTURES`] FIFO cap.
+    ///
+    /// Returns the stored basename under `failed-captures/` (never leaking personal paths).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError`] if the archive is unreadable, fails schema/privacy validation, or
+    /// cannot be copied into `failed-captures/`.
+    pub fn retain_failed_capture(
+        &self,
+        src_path: &Path,
+        process_name: &str,
+    ) -> Result<String, DesktopError> {
+        let archive = read_archive_from_path(src_path)?;
+        validate_archive(&archive)?;
+        self.ensure_dirs()?;
+
+        let dir = self.failed_captures_dir();
+        let file_name = next_failed_capture_filename(process_name);
+        let dst = dir.join(&file_name);
+        fs::copy(src_path, &dst)?;
+
+        prune_failed_captures(&dir, MAX_FAILED_CAPTURES);
+        Ok(file_name)
+    }
+
+    /// Lists currently retained failed-capture archive filenames (oldest to newest).
+    #[must_use]
+    pub fn list_failed_captures(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(self.failed_captures_dir()) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.ends_with(".whylag.jsonl.zst").then_some(name)
+            })
+            .collect();
+        names.sort();
+        names
     }
 
     fn ensure_dirs(&self) -> Result<(), DesktopError> {
         fs::create_dir_all(self.reports_dir())?;
         fs::create_dir_all(self.archives_dir())?;
+        fs::create_dir_all(self.failed_captures_dir())?;
         Ok(())
     }
 
@@ -302,6 +358,10 @@ impl LocalStore {
 
     fn history_dir(&self) -> PathBuf {
         self.base_dir.join("history")
+    }
+
+    fn failed_captures_dir(&self) -> PathBuf {
+        self.base_dir.join("failed-captures")
     }
 
     fn history_index_path(&self) -> PathBuf {
@@ -391,6 +451,52 @@ fn next_history_id() -> String {
         .map_or(0, |d| d.as_millis());
     let seq = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("diag-{millis}-{seq}")
+}
+
+fn next_failed_capture_filename(process_name: &str) -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let seq = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let stem: String = process_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = stem.trim_matches('_');
+    let label = if trimmed.is_empty() {
+        "capture".to_owned()
+    } else {
+        trimmed.chars().take(32).collect()
+    };
+    format!("failed-{millis:013}-{seq:04}-{label}.whylag.jsonl.zst")
+}
+
+fn prune_failed_captures(dir: &Path, max_keep: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.ends_with(".whylag.jsonl.zst")
+                .then_some((name, e.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    if files.len() > max_keep {
+        let excess = files.len() - max_keep;
+        for (_, path) in files.into_iter().take(excess) {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -510,6 +616,83 @@ mod tests {
             .insert_report(leaky, None)
             .expect_err("must reject personal path");
         assert_eq!(err.code(), "invalid_input");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retains_failed_captures_with_fifo_limit_and_privacy_validation() {
+        use std::num::NonZeroU64;
+        use whylag_schema::{
+            DiskType, GpuAdapterInfo, HardwareProfile, TargetProcessInfo, TraceHeader, TraceRecord,
+            TraceWriter,
+        };
+
+        let dir = temp_store_dir("failed_captures");
+        let store = LocalStore::new(dir.clone()).expect("store created");
+
+        let valid_src = dir.join("valid_temp.whylag.jsonl.zst");
+        {
+            let file = fs::File::create(&valid_src).expect("create valid temp");
+            let mut writer = TraceWriter::new(file).expect("writer");
+            writer
+                .write_record(&TraceRecord::Header(TraceHeader {
+                    schema_version: SCHEMA_VERSION,
+                    collector_version: "0.1.0".to_owned(),
+                    presentmon_version: Some("2.6.1".to_owned()),
+                    qpc_frequency_hz: NonZeroU64::new(10_000_000).expect("non-zero"),
+                    hardware: HardwareProfile {
+                        cpu_model: "Test CPU".to_owned(),
+                        physical_cores: 6,
+                        logical_cores: 12,
+                        total_ram_mb: 16_384,
+                        gpus: vec![GpuAdapterInfo {
+                            name: "Test GPU".to_owned(),
+                            pci_bus_id: "0000:01:00.0".to_owned(),
+                            vram_mb: 8_192,
+                            is_uma: false,
+                            is_discrete: true,
+                        }],
+                        display_refresh_hz: Some(144),
+                        display_width: Some(1920),
+                        display_height: Some(1080),
+                        game_disk_type: DiskType::NvmeSsd,
+                    },
+                    target: TargetProcessInfo {
+                        pid: 42,
+                        process_name: "indie_game.exe".to_owned(),
+                        display_name: None,
+                    },
+                }))
+                .expect("write header");
+            writer.finish().expect("finish");
+        }
+
+        let mut retained = Vec::new();
+        for _ in 0..7 {
+            let name = store
+                .retain_failed_capture(&valid_src, "indie_game.exe")
+                .expect("retain valid failed capture");
+            retained.push(name);
+        }
+
+        let listed = store.list_failed_captures();
+        assert_eq!(listed.len(), MAX_FAILED_CAPTURES);
+        assert_eq!(listed, retained[2..]);
+
+        // Corrupted file must be rejected without creating a failed-capture entry.
+        let corrupt_src = dir.join("corrupt.whylag.jsonl.zst");
+        fs::write(&corrupt_src, b"not a zstd archive").expect("write corrupt");
+        assert!(
+            store
+                .retain_failed_capture(&corrupt_src, "bad.exe")
+                .is_err()
+        );
+        assert_eq!(store.list_failed_captures().len(), MAX_FAILED_CAPTURES);
+
+        // Clearing history also removes retained failed captures.
+        store.clear_history().expect("clear history");
+        assert_eq!(store.list_failed_captures(), Vec::<String>::new());
 
         let _ = fs::remove_dir_all(&dir);
     }

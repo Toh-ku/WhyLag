@@ -60,6 +60,9 @@ pub struct RecordingStatus {
     pub last_error: Option<String>,
     /// Newly created local history ID once diagnosis succeeds (triggers auto-open in UI).
     pub completed_history_id: Option<String>,
+    /// Basename of a retained sanitized archive in `failed-captures/` when capture succeeded
+    /// but post-capture diagnosis failed (`ADR-0004`).
+    pub retained_failed_archive: Option<String>,
 }
 
 impl RecordingStatus {
@@ -77,6 +80,7 @@ impl RecordingStatus {
             status_message: "就绪：点击【准备录制】后切入游戏按快捷键即可开始体检".to_owned(),
             last_error: None,
             completed_history_id: None,
+            retained_failed_archive: None,
         }
     }
 }
@@ -248,6 +252,7 @@ impl RecordingController {
                     ),
                     last_error: None,
                     completed_history_id: None,
+                    retained_failed_archive: None,
                 };
                 guard.status.clone()
             };
@@ -379,6 +384,7 @@ impl RecordingController {
             guard.status.kernel_etw_active = false;
             guard.status.last_error = None;
             guard.status.completed_history_id = None;
+            guard.status.retained_failed_archive = None;
             guard.status.status_message = format!(
                 "正在录制 {target_name}（等待首帧确认，再按 {} 结束）",
                 guard.status.hotkey
@@ -478,9 +484,22 @@ impl RecordingController {
                 };
                 emit_and_sync_tray(&app_handle, &analyzing_snap);
 
+                let mut retained_failed_archive: Option<String> = None;
                 let final_result = match record_res {
-                    Ok(_) => LocalStore::new(store_dir)
-                        .and_then(|store| diagnose_and_store_archive(&store, &temp_archive)),
+                    Ok(summary) => match LocalStore::new(store_dir) {
+                        Ok(store) => match diagnose_and_store_archive(&store, &temp_archive) {
+                            Ok(record) => Ok(record),
+                            Err(err) => {
+                                if let Ok(retained_name) = store
+                                    .retain_failed_capture(&temp_archive, &summary.target.process_name)
+                                {
+                                    retained_failed_archive = Some(retained_name);
+                                }
+                                Err(err)
+                            }
+                        },
+                        Err(err) => Err(err),
+                    },
                     Err(err) => Err(DesktopError::Internal(format!("录制失败：{err}"))),
                 };
                 let _ = fs::remove_file(&temp_archive);
@@ -497,7 +516,14 @@ impl RecordingController {
                                 format!("已完成《{}》实机录制诊断", record.report.game_name);
                         }
                         Err(err) => {
-                            let msg = err.to_string();
+                            let msg = if let Some(ref retained) = retained_failed_archive {
+                                format!(
+                                    "{err}（本次脱敏回放包已保留为 failed-captures/{retained}，可点击“打开数据目录”查看或反馈）"
+                                )
+                            } else {
+                                err.to_string()
+                            };
+                            next.retained_failed_archive = retained_failed_archive;
                             next.last_error = Some(msg.clone());
                             next.status_message = msg;
                         }

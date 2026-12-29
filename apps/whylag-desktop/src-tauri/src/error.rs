@@ -22,7 +22,7 @@ pub enum DesktopError {
     Schema(#[from] SchemaError),
 
     /// Offline diagnosis engine could not analyze the archive.
-    #[error("诊断分析失败：{0}")]
+    #[error("诊断分析失败：{}", format_engine_error(.0))]
     Engine(#[from] EngineError),
 
     /// Native PNG renderer failed to produce a share card.
@@ -75,5 +75,88 @@ impl Serialize for DesktopError {
             message: self.to_string(),
         }
         .serialize(serializer)
+    }
+}
+
+fn format_engine_error(err: &EngineError) -> String {
+    match err {
+        EngineError::InvalidArchive(schema_err) => {
+            format!("回放包格式或脱敏校验失败：{schema_err}")
+        }
+        EngineError::NoValidFrames => {
+            "未捕获到有效的游戏显示帧（请确认游戏处于前台非最小化状态，或以管理员身份重启以适配提权/反作弊游戏）".to_owned()
+        }
+        EngineError::InsufficientEffectiveDuration {
+            effective_secs,
+            min_required_secs,
+            breakdown,
+        } => {
+            let mut parts = Vec::new();
+            if breakdown.trim_secs >= 0.05 {
+                parts.push(format!("首尾过渡 {:.1}s", breakdown.trim_secs));
+            }
+            if breakdown.focus_loss_secs >= 0.05 {
+                parts.push(format!("切屏失焦 {:.1}s", breakdown.focus_loss_secs));
+            }
+            if breakdown.mode_switch_secs >= 0.05 {
+                parts.push(format!("分辨率/呈现模式切换 {:.1}s", breakdown.mode_switch_secs));
+            }
+            if breakdown.static_menu_secs >= 0.05 {
+                parts.push(format!("低帧静态加载 {:.1}s", breakdown.static_menu_secs));
+            }
+            if breakdown.frame_gap_secs >= 0.05 {
+                parts.push(format!("画面断流 {:.1}s", breakdown.frame_gap_secs));
+            }
+
+            let filter_summary = if parts.is_empty() {
+                String::new()
+            } else {
+                format!("，已过滤：{}", parts.join("、"))
+            };
+
+            format!(
+                "有效游玩时长不足（剩余 {effective_secs:.1}s，至少需要 {min_required_secs:.1}s；原始录制 {:.1}s / {} 帧{filter_summary}）。建议切入实战画面后连续录制 1~3 分钟再按热键结束",
+                breakdown.total_duration_secs, breakdown.total_frames
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use whylag_engine::CleaningBreakdown;
+
+    use super::*;
+
+    #[test]
+    fn formats_insufficient_duration_with_chinese_breakdown() {
+        let err = DesktopError::Engine(EngineError::InsufficientEffectiveDuration {
+            effective_secs: 4.5,
+            min_required_secs: 15.0,
+            breakdown: CleaningBreakdown {
+                total_frames: 1500,
+                total_duration_secs: 25.0,
+                filtered_dirty_secs: 20.5,
+                trim_secs: 3.0,
+                focus_loss_secs: 17.5,
+                mode_switch_secs: 0.0,
+                static_menu_secs: 0.0,
+                frame_gap_secs: 0.0,
+            },
+        });
+
+        let msg = err.to_string();
+        assert!(msg.contains("有效游玩时长不足"));
+        assert!(msg.contains("原始录制 25.0s / 1500 帧"));
+        assert!(msg.contains("首尾过渡 3.0s"));
+        assert!(msg.contains("切屏失焦 17.5s"));
+        assert!(!msg.contains("低帧静态加载"));
+    }
+
+    #[test]
+    fn formats_no_valid_frames_in_chinese() {
+        let err = DesktopError::Engine(EngineError::NoValidFrames);
+        let msg = err.to_string();
+        assert!(msg.contains("未捕获到有效的游戏显示帧"));
     }
 }

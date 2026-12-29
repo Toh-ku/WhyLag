@@ -175,6 +175,7 @@ export interface RecordingStatus {
   status_message: string;
   last_error: string | null;
   completed_history_id: string | null;
+  retained_failed_archive: string | null;
 }
 
 export function formatDuration(secs: number): string {

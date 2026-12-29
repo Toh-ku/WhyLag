@@ -40,6 +40,7 @@ type ActiveView = "home" | "report" | "settings";
 interface ToastMessage {
   kind: "success" | "error" | "info";
   text: string;
+  showOpenDataDir?: boolean;
 }
 
 const DEFAULT_SETTINGS: DesktopSettings = {
@@ -61,6 +62,7 @@ const DEFAULT_RECORDING: RecordingStatus = {
   status_message: "就绪",
   last_error: null,
   completed_history_id: null,
+  retained_failed_archive: null,
 };
 
 export function App() {
@@ -76,9 +78,20 @@ export function App() {
 
   const lastCompletedIdRef = useRef<string | null>(null);
 
-  const showToast = useCallback((kind: ToastMessage["kind"], text: string) => {
-    setToast({ kind, text });
-  }, []);
+  const showToast = useCallback(
+    (
+      kind: ToastMessage["kind"],
+      text: string,
+      options?: { showOpenDataDir?: boolean },
+    ) => {
+      setToast({
+        kind,
+        text,
+        showOpenDataDir: options?.showOpenDataDir,
+      });
+    },
+    [],
+  );
 
   const refreshInitialData = useCallback(async () => {
     const [sys, hist, cfg, fx, rec] = await Promise.all([
@@ -129,7 +142,9 @@ export function App() {
       setRecording(status);
 
       if (status.last_error) {
-        showToast("error", status.last_error);
+        showToast("error", status.last_error, {
+          showOpenDataDir: Boolean(status.retained_failed_archive),
+        });
       }
 
       if (
@@ -412,14 +427,26 @@ export function App() {
       {toast && (
         <div className={`toast toast-${toast.kind}`} role="status">
           <span>{toast.text}</span>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            style={{ padding: "2px 6px", fontSize: 12 }}
-            onClick={() => setToast(null)}
-          >
-            关闭
-          </button>
+          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            {toast.showOpenDataDir && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: "2px 8px", fontSize: 12 }}
+                onClick={handleOpenDataDir}
+              >
+                打开数据目录
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ padding: "2px 6px", fontSize: 12 }}
+              onClick={() => setToast(null)}
+            >
+              关闭
+            </button>
+          </div>
         </div>
       )}
 
