@@ -10,6 +10,7 @@
 | [ADR-0002](./0002-windows-supplemental-collectors.md) | Windows 系统级补充采集接口选型（纠偏显存、CPU 频率与后台卡顿溯源） | Accepted | 2026-12-27 |
 | [ADR-0003](./0003-offline-replay-and-evidence-engine.md) | 离线回放数据契约与多维证据诊断引擎架构 | Accepted | 2026-12-27 |
 | [ADR-0004](./0004-conservative-cleaning-and-failed-capture-retention.md) | 脏片段保守清洗原则与失败录制回放包保留契约 | Accepted | 2026-12-29 |
+| [ADR-0005](./0005-bilingual-i18n-report-and-ui-architecture.md) | 中英双语（i18n）诊断报告、长图渲染与桌面端架构 | Accepted | 2026-12-29 |
 
 
 ## 状态说明

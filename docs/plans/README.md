@@ -44,3 +44,4 @@
 | [009](009-desktop-live-recording-hotkey-tray-and-release-ci.md) | 桌面端实时热键录制（`RegisterHotKey`）、系统托盘驻留、3 秒守卫与 `windows-msvc` Release CI | M3 | L | Plan 005 / Plan 006 / Plan 008 | `DONE` |
 | [010](010-conservative-cleaning-and-failed-capture-retention.md) | `whylag-engine` 保守脏片段清洗、结构化清洗归因与桌面端失败录制回放包保留 | M2 / M3 | M | Plan 003 / Plan 009 / ADR-0004 | `DONE` |
 | [011](011-community-fixture-flywheel-and-release-trust.md) | 社区样本飞轮基础设施（自动回归与提交模板）与分发可信度体系（SLSA 证明与安全文档） | M2 / M3 | M | Plan 003 / Plan 009 / Plan 010 | `DONE` |
+| [012](012-bilingual-i18n-engine-render-cli-and-desktop.md) | 中英双语（i18n）诊断引擎、高清 PNG 长图、CLI 与桌面端全链路落地 | M4 | L | ADR-0005 / Plan 003 / Plan 007 / Plan 009 / Plan 010 | `IN PROGRESS` |
