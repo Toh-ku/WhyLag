@@ -28,6 +28,27 @@ impl TickInterval {
     }
 }
 
+/// Per-category breakdown of raw recording duration and excluded dirty segments.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CleaningBreakdown {
+    /// Total raw frame samples present in the archive before cleaning.
+    pub total_frames: usize,
+    /// Total raw recording duration in seconds (`last_frame - first_frame`).
+    pub total_duration_secs: f64,
+    /// Union of all excluded dirty segments in seconds.
+    pub filtered_dirty_secs: f64,
+    /// Duration excluded by leading and trailing hotkey transition trims in seconds.
+    pub trim_secs: f64,
+    /// Duration excluded due to foreground focus loss (`FocusLost` / `FocusGained`) in seconds.
+    pub focus_loss_secs: f64,
+    /// Duration excluded around resolution or present-mode switches in seconds.
+    pub mode_switch_secs: f64,
+    /// Duration excluded as prolonged low-FPS static menu or loading screens in seconds.
+    pub static_menu_secs: f64,
+    /// Duration excluded as prolonged empty-bucket frame-stream stalls in seconds.
+    pub frame_gap_secs: f64,
+}
+
 /// Output of the dirty-segment filtering pipeline ready for metrics and diagnosis.
 #[derive(Debug, Clone)]
 pub struct CleanedSession<'a> {
@@ -43,6 +64,8 @@ pub struct CleanedSession<'a> {
     pub filtered_dirty_secs: f64,
     /// Remaining effective gameplay duration in seconds.
     pub effective_duration_secs: f64,
+    /// Per-category breakdown of excluded dirty durations.
+    pub breakdown: CleaningBreakdown,
     /// Merged dirty `QPC` tick intervals excluded from analysis.
     pub dirty_intervals: Vec<TickInterval>,
 }
@@ -102,67 +125,33 @@ pub fn clean_archive<'a>(
     let mut sorted_markers: Vec<&SessionMarker> = archive.markers.iter().collect();
     sorted_markers.sort_by_key(|m| m.qpc_tick);
 
+    let total_frames = sorted_frames.len();
     let session_start = sorted_frames[0].qpc_tick;
-    let session_end = sorted_frames[sorted_frames.len() - 1].qpc_tick;
+    let session_end = sorted_frames[total_frames - 1].qpc_tick;
     let total_ticks = session_end.0.saturating_sub(session_start.0);
     if total_ticks == 0 {
         return Err(EngineError::InsufficientEffectiveDuration {
             effective_secs: 0.0,
             min_required_secs: config.min_effective_duration_secs,
+            breakdown: CleaningBreakdown {
+                total_frames,
+                ..CleaningBreakdown::default()
+            },
         });
     }
 
-    let mut raw_dirty = Vec::new();
-
-    // 1. Leading and trailing hotkey transition trims.
-    let trim_start = secs_to_ticks(config.trim_start_secs, qpc_freq);
-    if trim_start > 0 {
-        raw_dirty.push(TickInterval {
-            start: session_start,
-            end: QpcTick::new(
-                session_start
-                    .0
-                    .saturating_add(trim_start)
-                    .min(session_end.0),
-            ),
-        });
-    }
-
-    let trim_end = secs_to_ticks(config.trim_end_secs, qpc_freq);
-    if trim_end > 0 {
-        raw_dirty.push(TickInterval {
-            start: QpcTick::new(session_end.0.saturating_sub(trim_end).max(session_start.0)),
-            end: QpcTick::new(session_end.0.saturating_add(1)),
-        });
-    }
-
-    // 2. Focus loss and resolution / present-mode transition windows.
-    collect_marker_dirty_intervals(
+    let (dirty_intervals, breakdown) = build_dirty_intervals_and_breakdown(
+        &sorted_frames,
         &sorted_markers,
         session_start,
         session_end,
-        secs_to_ticks(config.marker_padding_secs, qpc_freq),
-        &mut raw_dirty,
-    );
-
-    // 3. Static menu / black-screen loading segments (> static_menu_min_secs).
-    collect_static_menu_intervals(
-        &sorted_frames,
-        session_start,
-        session_end,
+        total_ticks,
         qpc_freq,
         config,
-        &mut raw_dirty,
     );
 
-    let dirty_intervals = merge_intervals(raw_dirty, session_start, session_end);
-    let dirty_ticks: u64 = dirty_intervals
-        .iter()
-        .map(|iv| iv.end.0.saturating_sub(iv.start.0))
-        .sum();
-
-    let total_duration_secs = ticks_to_secs(total_ticks, qpc_freq);
-    let filtered_dirty_secs = ticks_to_secs(dirty_ticks.min(total_ticks), qpc_freq);
+    let total_duration_secs = breakdown.total_duration_secs;
+    let filtered_dirty_secs = breakdown.filtered_dirty_secs;
     let effective_duration_secs = (total_duration_secs - filtered_dirty_secs).max(0.0);
 
     let frames: Vec<&FrameSample> = sorted_frames
@@ -179,6 +168,7 @@ pub fn clean_archive<'a>(
         return Err(EngineError::InsufficientEffectiveDuration {
             effective_secs: effective_duration_secs,
             min_required_secs: config.min_effective_duration_secs,
+            breakdown,
         });
     }
 
@@ -193,8 +183,133 @@ pub fn clean_archive<'a>(
         total_duration_secs,
         filtered_dirty_secs,
         effective_duration_secs,
+        breakdown,
         dirty_intervals,
     })
+}
+
+fn build_dirty_intervals_and_breakdown(
+    sorted_frames: &[&FrameSample],
+    sorted_markers: &[&SessionMarker],
+    session_start: QpcTick,
+    session_end: QpcTick,
+    total_ticks: u64,
+    qpc_freq: NonZeroU64,
+    config: &EngineThresholds,
+) -> (Vec<TickInterval>, CleaningBreakdown) {
+    let mut trim_raw = Vec::new();
+    let mut focus_raw = Vec::new();
+    let mut mode_switch_raw = Vec::new();
+    let mut static_menu_raw = Vec::new();
+    let mut frame_gap_raw = Vec::new();
+
+    // 1. Leading and trailing hotkey transition trims.
+    let trim_start = secs_to_ticks(config.trim_start_secs, qpc_freq);
+    if trim_start > 0 {
+        trim_raw.push(TickInterval {
+            start: session_start,
+            end: QpcTick::new(
+                session_start
+                    .0
+                    .saturating_add(trim_start)
+                    .min(session_end.0),
+            ),
+        });
+    }
+
+    let trim_end = secs_to_ticks(config.trim_end_secs, qpc_freq);
+    if trim_end > 0 {
+        trim_raw.push(TickInterval {
+            start: QpcTick::new(session_end.0.saturating_sub(trim_end).max(session_start.0)),
+            end: QpcTick::new(session_end.0.saturating_add(1)),
+        });
+    }
+
+    // 2. Focus loss and resolution / present-mode transition windows.
+    collect_marker_dirty_intervals(
+        sorted_markers,
+        session_start,
+        session_end,
+        secs_to_ticks(config.marker_padding_secs, qpc_freq),
+        &mut focus_raw,
+        &mut mode_switch_raw,
+    );
+
+    // 3. Conservative static-menu / loading and frame-stall segments (> static_menu_min_secs).
+    collect_static_menu_intervals(
+        sorted_frames,
+        session_start,
+        session_end,
+        qpc_freq,
+        config,
+        &mut static_menu_raw,
+        &mut frame_gap_raw,
+    );
+
+    let measure = |ivs: &[TickInterval]| {
+        merged_duration_secs(ivs, session_start, session_end, total_ticks, qpc_freq)
+    };
+    let trim_secs = measure(&trim_raw);
+    let focus_loss_secs = measure(&focus_raw);
+    let mode_switch_secs = measure(&mode_switch_raw);
+    let static_menu_secs = measure(&static_menu_raw);
+    let frame_gap_secs = measure(&frame_gap_raw);
+
+    let mut raw_dirty = Vec::new();
+    raw_dirty.extend(trim_raw);
+    raw_dirty.extend(focus_raw);
+    raw_dirty.extend(mode_switch_raw);
+    raw_dirty.extend(static_menu_raw);
+    raw_dirty.extend(frame_gap_raw);
+
+    let dirty_intervals = merge_intervals(raw_dirty, session_start, session_end);
+    let dirty_ticks: u64 = dirty_intervals
+        .iter()
+        .map(|iv| {
+            iv.end
+                .0
+                .min(session_end.0)
+                .saturating_sub(iv.start.0.min(session_end.0))
+        })
+        .sum();
+
+    let total_duration_secs = ticks_to_secs(total_ticks, qpc_freq);
+    let filtered_dirty_secs = ticks_to_secs(dirty_ticks.min(total_ticks), qpc_freq);
+    let breakdown = CleaningBreakdown {
+        total_frames: sorted_frames.len(),
+        total_duration_secs,
+        filtered_dirty_secs,
+        trim_secs,
+        focus_loss_secs,
+        mode_switch_secs,
+        static_menu_secs,
+        frame_gap_secs,
+    };
+
+    (dirty_intervals, breakdown)
+}
+
+fn merged_duration_secs(
+    intervals: &[TickInterval],
+    session_start: QpcTick,
+    session_end: QpcTick,
+    total_ticks: u64,
+    qpc_freq: NonZeroU64,
+) -> f64 {
+    if intervals.is_empty() {
+        return 0.0;
+    }
+    let merged = merge_intervals(intervals.to_vec(), session_start, session_end);
+    let ticks: u64 = merged
+        .iter()
+        .map(|iv| {
+            iv.end
+                .0
+                .min(session_end.0)
+                .saturating_sub(iv.start.0.min(session_end.0))
+        })
+        .sum();
+    ticks_to_secs(ticks.min(total_ticks), qpc_freq)
 }
 
 fn collect_marker_dirty_intervals(
@@ -202,7 +317,8 @@ fn collect_marker_dirty_intervals(
     session_start: QpcTick,
     session_end: QpcTick,
     pad_ticks: u64,
-    out: &mut Vec<TickInterval>,
+    focus_out: &mut Vec<TickInterval>,
+    mode_switch_out: &mut Vec<TickInterval>,
 ) {
     let mut focus_lost_at: Option<QpcTick> = None;
 
@@ -215,7 +331,7 @@ fn collect_marker_dirty_intervals(
             }
             MarkerEvent::FocusGained => {
                 let start_raw = focus_lost_at.take().unwrap_or(session_start);
-                out.push(TickInterval {
+                focus_out.push(TickInterval {
                     start: QpcTick::new(start_raw.0.saturating_sub(pad_ticks).max(session_start.0)),
                     end: QpcTick::new(
                         marker
@@ -227,7 +343,7 @@ fn collect_marker_dirty_intervals(
                 });
             }
             MarkerEvent::ResolutionChanged { .. } | MarkerEvent::PresentModeChanged { .. } => {
-                out.push(TickInterval {
+                mode_switch_out.push(TickInterval {
                     start: QpcTick::new(
                         marker
                             .qpc_tick
@@ -250,20 +366,22 @@ fn collect_marker_dirty_intervals(
 
     // If focus was lost and never regained before recording stopped, mark through session end.
     if let Some(lost_at) = focus_lost_at {
-        out.push(TickInterval {
+        focus_out.push(TickInterval {
             start: QpcTick::new(lost_at.0.saturating_sub(pad_ticks).max(session_start.0)),
             end: QpcTick::new(session_end.0.saturating_add(1)),
         });
     }
 }
 
+#[allow(clippy::cast_precision_loss)]
 fn collect_static_menu_intervals(
     frames: &[&FrameSample],
     session_start: QpcTick,
     session_end: QpcTick,
     qpc_freq: NonZeroU64,
     config: &EngineThresholds,
-    out: &mut Vec<TickInterval>,
+    static_out: &mut Vec<TickInterval>,
+    gap_out: &mut Vec<TickInterval>,
 ) {
     let one_sec_ticks = qpc_freq.get();
     let total_ticks = session_end.0.saturating_sub(session_start.0);
@@ -287,11 +405,12 @@ fn collect_static_menu_intervals(
         f64::INFINITY
     };
 
-    let mut is_static = vec![false; bucket_count];
+    let mut is_gap = vec![false; bucket_count];
+    let mut is_static_menu = vec![false; bucket_count];
     for (idx, bucket) in bucket_frames.iter().enumerate() {
         if bucket.is_empty() {
-            // Complete stall or black-screen loading gap.
-            is_static[idx] = true;
+            // Complete frame-stream stall or black-screen loading gap.
+            is_gap[idx] = true;
             continue;
         }
 
@@ -310,57 +429,45 @@ fn collect_static_menu_intervals(
         let low_fps = avg_display_ms >= max_display_ms;
         let idle_gpu = median_gpu_busy.is_some_and(|g| g <= config.static_menu_max_gpu_busy_ms);
 
-        // Static menu or black-screen loading: near-zero GPU load, or very low FPS without GPU telemetry.
-        if idle_gpu || (low_fps && median_gpu_busy.is_none()) {
-            is_static[idx] = true;
+        // Conservative static-menu / loading filter (ADR-0004):
+        // require genuinely low FPS paired with idle GPU (or absent `msGPUBusy`).
+        // Never discard normal-FPS lightweight gameplay solely due to low `msGPUBusy`.
+        if low_fps && (idle_gpu || median_gpu_busy.is_none()) {
+            is_static_menu[idx] = true;
         }
     }
 
     let mut run_start: Option<usize> = None;
-    for (idx, &static_flag) in is_static.iter().enumerate() {
-        match (run_start, static_flag) {
+    for idx in 0..=bucket_count {
+        let flagged = idx < bucket_count && (is_gap[idx] || is_static_menu[idx]);
+        match (run_start, flagged) {
             (None, true) => run_start = Some(idx),
             (Some(start_idx), false) => {
-                push_static_run(start_idx, idx, session_start, one_sec_ticks, config, out);
+                let run_secs = (idx.saturating_sub(start_idx)) as f64;
+                if run_secs > config.static_menu_min_secs {
+                    for (bucket_idx, &is_gap_bucket) in
+                        is_gap.iter().enumerate().take(idx).skip(start_idx)
+                    {
+                        let iv =
+                            TickInterval {
+                                start: QpcTick::new(session_start.0.saturating_add(
+                                    (bucket_idx as u64).saturating_mul(one_sec_ticks),
+                                )),
+                                end: QpcTick::new(session_start.0.saturating_add(
+                                    ((bucket_idx + 1) as u64).saturating_mul(one_sec_ticks),
+                                )),
+                            };
+                        if is_gap_bucket {
+                            gap_out.push(iv);
+                        } else {
+                            static_out.push(iv);
+                        }
+                    }
+                }
                 run_start = None;
             }
             _ => {}
         }
-    }
-    if let Some(start_idx) = run_start {
-        push_static_run(
-            start_idx,
-            bucket_count,
-            session_start,
-            one_sec_ticks,
-            config,
-            out,
-        );
-    }
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn push_static_run(
-    start_idx: usize,
-    end_idx: usize,
-    session_start: QpcTick,
-    one_sec_ticks: u64,
-    config: &EngineThresholds,
-    out: &mut Vec<TickInterval>,
-) {
-    let run_secs = (end_idx.saturating_sub(start_idx)) as f64;
-    if run_secs > config.static_menu_min_secs {
-        let start = QpcTick::new(
-            session_start
-                .0
-                .saturating_add((start_idx as u64).saturating_mul(one_sec_ticks)),
-        );
-        let end = QpcTick::new(
-            session_start
-                .0
-                .saturating_add((end_idx as u64).saturating_mul(one_sec_ticks)),
-        );
-        out.push(TickInterval { start, end });
     }
 }
 
@@ -514,10 +621,22 @@ mod tests {
     fn filters_prolonged_static_menu_segments() {
         let mut archive = make_archive(40, 60);
         let base = archive.frames[0].qpc_tick.0;
-        // Turn seconds 15..21 (6 seconds > 3s threshold) into an idle static menu.
+        // Turn seconds 15..21 (6 seconds > 3s threshold) into a genuine low-FPS idle loading screen
+        // (~5 FPS, 200ms display interval, 0.5ms GPU busy).
+        archive.frames.retain(|frame| {
+            let rel_s = (frame.qpc_tick.0 - base) / QPC_HZ;
+            if (15..21).contains(&rel_s) {
+                let sub_tick = (frame.qpc_tick.0 - base) % QPC_HZ;
+                sub_tick % (QPC_HZ / 5) < (QPC_HZ / 60)
+            } else {
+                true
+            }
+        });
         for frame in &mut archive.frames {
             let rel_s = (frame.qpc_tick.0 - base) / QPC_HZ;
             if (15..21).contains(&rel_s) {
+                frame.ms_between_presents = 200.0;
+                frame.ms_between_display_change = Some(200.0);
                 frame.ms_gpu_busy = Some(0.5);
             }
         }
@@ -526,5 +645,78 @@ mod tests {
         // Expected dirty: 3s trim + 6s static menu = 9s.
         assert!((cleaned.filtered_dirty_secs - 9.0).abs() < 0.2);
         assert!((cleaned.effective_duration_secs - 31.0).abs() < 0.2);
+        assert!((cleaned.breakdown.static_menu_secs - 6.0).abs() < 0.2);
+        assert!(cleaned.breakdown.frame_gap_secs < 0.05);
+    }
+
+    #[test]
+    fn retains_lightweight_high_fps_gameplay_with_low_gpu_busy() {
+        // ADR-0004: lightweight 120 FPS gameplay with 0.5ms GPU busy must NOT be discarded.
+        let mut archive = make_archive(30, 120);
+        for frame in &mut archive.frames {
+            frame.ms_gpu_busy = Some(0.5);
+        }
+
+        let cleaned = clean_archive(&archive, &EngineThresholds::default()).expect("cleaned ok");
+        assert!((cleaned.effective_duration_secs - 27.0).abs() < 0.1);
+        assert!((cleaned.breakdown.trim_secs - 3.0).abs() < 0.1);
+        assert!(cleaned.breakdown.static_menu_secs < 0.05);
+    }
+
+    #[test]
+    fn retains_gameplay_with_zero_gpu_busy_telemetry() {
+        // ADR-0004: 60 FPS gameplay where driver/API reports 0.0ms GPU busy must NOT be discarded.
+        let mut archive = make_archive(25, 60);
+        for frame in &mut archive.frames {
+            frame.ms_gpu_busy = Some(0.0);
+        }
+
+        let cleaned = clean_archive(&archive, &EngineThresholds::default()).expect("cleaned ok");
+        assert!((cleaned.effective_duration_secs - 22.0).abs() < 0.1);
+        assert!(cleaned.breakdown.static_menu_secs < 0.05);
+    }
+
+    #[test]
+    fn filters_prolonged_frame_stream_gaps() {
+        let mut archive = make_archive(40, 60);
+        let base = archive.frames[0].qpc_tick.0;
+        // Remove all frames during seconds 12..18 (6s complete frame-stream stall).
+        archive.frames.retain(|frame| {
+            let rel_s = (frame.qpc_tick.0 - base) / QPC_HZ;
+            !(12..18).contains(&rel_s)
+        });
+
+        let cleaned = clean_archive(&archive, &EngineThresholds::default()).expect("cleaned ok");
+        assert!((cleaned.breakdown.frame_gap_secs - 6.0).abs() < 0.2);
+        assert!(cleaned.breakdown.static_menu_secs < 0.05);
+        assert!((cleaned.effective_duration_secs - 31.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn insufficient_duration_error_includes_cleaning_breakdown() {
+        let mut archive = make_archive(25, 60);
+        let base = archive.frames[0].qpc_tick.0;
+        // Focus lost from t=4s until session end leaves < 15s effective duration.
+        archive.markers.push(SessionMarker {
+            qpc_tick: QpcTick::new(base + 4 * QPC_HZ),
+            event: MarkerEvent::FocusLost,
+        });
+
+        let err = clean_archive(&archive, &EngineThresholds::default()).unwrap_err();
+        match err {
+            EngineError::InsufficientEffectiveDuration {
+                effective_secs,
+                min_required_secs,
+                breakdown,
+            } => {
+                assert!(effective_secs < min_required_secs);
+                assert!((breakdown.total_duration_secs - 25.0).abs() < 0.1);
+                assert_eq!(breakdown.total_frames, archive.frames.len());
+                assert!((breakdown.trim_secs - 3.0).abs() < 0.1);
+                assert!((breakdown.focus_loss_secs - 22.0).abs() < 0.2);
+                assert!(breakdown.static_menu_secs < 0.05);
+            }
+            other => panic!("expected InsufficientEffectiveDuration, got {other:?}"),
+        }
     }
 }

@@ -17,7 +17,7 @@ use whylag_schema::{
 };
 
 pub use advice::build_recommendations;
-pub use cleaner::{CleanedSession, TickInterval, clean_archive};
+pub use cleaner::{CleanedSession, CleaningBreakdown, TickInterval, clean_archive};
 pub use config::EngineThresholds;
 pub use dimension_a::{DimensionAResult, evaluate_dimension_a};
 pub use dimension_b::{DimensionBResult, StutterEvent, evaluate_dimension_b};
