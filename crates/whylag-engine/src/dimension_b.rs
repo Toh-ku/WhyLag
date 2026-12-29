@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use whylag_schema::{
-    FrameSample, KernelStutterEvent, MetricValue, QpcTick, StutterCategorySummary, StutterCause,
-    TelemetrySample,
+    FrameSample, KernelStutterEvent, MetricValue, QpcTick, ReportLocale, StutterCategorySummary,
+    StutterCause, TelemetrySample,
 };
 
 use crate::cleaner::{CleanedSession, display_interval_ms, secs_to_ticks};
@@ -39,13 +39,26 @@ pub struct DimensionBResult {
     pub breakdown: Vec<StutterCategorySummary>,
 }
 
-/// Detects transient stutters and attributes each event using the causal absorption chain.
+/// Detects transient stutters and attributes each event using the causal absorption chain
+/// in the default Simplified Chinese locale.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
 pub fn evaluate_dimension_b(
     session: &CleanedSession<'_>,
     metrics: &SessionMetrics,
     config: &EngineThresholds,
+) -> DimensionBResult {
+    evaluate_dimension_b_localized(session, metrics, config, ReportLocale::ZhCn)
+}
+
+/// Detects transient stutters and attributes each event using the causal absorption chain
+/// in the requested [`ReportLocale`].
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn evaluate_dimension_b_localized(
+    session: &CleanedSession<'_>,
+    metrics: &SessionMetrics,
+    config: &EngineThresholds,
+    locale: ReportLocale,
 ) -> DimensionBResult {
     let qpc_freq = session.archive.header.qpc_frequency_hz;
     let etw_pre = secs_to_ticks(config.stutter_etw_pre_ms / 1_000.0, qpc_freq);
@@ -118,7 +131,7 @@ pub fn evaluate_dimension_b(
         0.0
     };
 
-    let breakdown = summarize_breakdown(&events);
+    let breakdown = summarize_breakdown(&events, locale);
 
     DimensionBResult {
         events,
@@ -373,9 +386,13 @@ fn has_cpu_spike_with_gpu_drop(
     }
 }
 
-fn summarize_breakdown(events: &[StutterEvent]) -> Vec<StutterCategorySummary> {
+fn summarize_breakdown(
+    events: &[StutterEvent],
+    locale: ReportLocale,
+) -> Vec<StutterCategorySummary> {
     let mut counts: HashMap<StutterCause, u32> = HashMap::new();
     let mut bg_procs: HashMap<&str, u32> = HashMap::new();
+    let en = locale.is_english();
 
     for ev in events {
         *counts.entry(ev.cause).or_insert(0) += 1;
@@ -395,29 +412,52 @@ fn summarize_breakdown(events: &[StutterEvent]) -> Vec<StutterCategorySummary> {
         .into_iter()
         .map(|(cause, count)| {
             let detail = match cause {
-                StutterCause::VramSpill => {
-                    "显存溢出换页（共享显存跃升，并吸收其连带内存/磁盘抖动）".to_owned()
+                StutterCause::VramSpill => if en {
+                    "VRAM spill into shared system RAM (absorbs downstream paging/disk jitter)"
+                } else {
+                    "显存溢出换页（共享显存跃升，并吸收其连带内存/磁盘抖动）"
                 }
-                StutterCause::RamPaging => "内存吃紧并触发虚拟内存硬分页读盘".to_owned(),
-                StutterCause::DiskReadLatency => {
-                    "硬盘物理读取高延迟（游戏流式加载受阻）".to_owned()
+                .to_owned(),
+                StutterCause::RamPaging => if en {
+                    "Physical RAM exhaustion triggering hard page faults from disk"
+                } else {
+                    "内存吃紧并触发虚拟内存硬分页读盘"
                 }
+                .to_owned(),
+                StutterCause::DiskReadLatency => if en {
+                    "High-latency physical disk reads stalling asset streaming"
+                } else {
+                    "硬盘物理读取高延迟（游戏流式加载受阻）"
+                }
+                .to_owned(),
                 StutterCause::BackgroundProcess => {
                     let top_proc = bg_procs
                         .iter()
                         .max_by_key(|&(_, c)| *c)
                         .map(|(&name, _)| name);
-                    match top_proc {
-                        Some(name) => format!("后台进程抢占资源（主要关联进程：{name}）"),
-                        None => "后台非游戏进程瞬时抢占 CPU 或磁盘资源".to_owned(),
+                    match (en, top_proc) {
+                        (true, Some(name)) => {
+                            format!("Background process contention (top contender: {name})")
+                        }
+                        (true, None) => {
+                            "Non-game background process CPU or disk I/O contention".to_owned()
+                        }
+                        (false, Some(name)) => format!("后台进程抢占资源（主要关联进程：{name}）"),
+                        (false, None) => "后台非游戏进程瞬时抢占 CPU 或磁盘资源".to_owned(),
                     }
                 }
-                StutterCause::CpuSpikeOrShaderCompile => {
-                    "CPU 瞬时冲顶且显卡空等（典型着色器编译或新区域逻辑加载）".to_owned()
+                StutterCause::CpuSpikeOrShaderCompile => if en {
+                    "Transient CPU spike with GPU idle wait (typical shader compile or area load)"
+                } else {
+                    "CPU 瞬时冲顶且显卡空等（典型着色器编译或新区域逻辑加载）"
                 }
-                StutterCause::NoHardwareAnomaly => {
-                    "未观测到明显硬件异常（可能为游戏引擎、网络同步或驱动等待）".to_owned()
+                .to_owned(),
+                StutterCause::NoHardwareAnomaly => if en {
+                    "No hardware anomaly observed (likely engine limit, network sync, or driver wait)"
+                } else {
+                    "未观测到明显硬件异常（可能为游戏引擎、网络同步或驱动等待）"
                 }
+                .to_owned(),
             };
             StutterCategorySummary {
                 cause,

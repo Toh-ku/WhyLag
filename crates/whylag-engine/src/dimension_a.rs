@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 
 use whylag_schema::{
-    BottleneckFinding, BottleneckKind, Confidence, GpuAdapterInfo, MetricValue, SeverityLight,
+    BottleneckFinding, BottleneckKind, Confidence, GpuAdapterInfo, MetricValue, ReportLocale,
+    SeverityLight,
 };
 
 use crate::cleaner::CleanedSession;
@@ -44,17 +45,28 @@ struct TelemetrySummary<'a> {
     cpu_max_core_median: Option<f64>,
 }
 
-/// Evaluates Dimension A (`D0`–`D8`) over a cleaned session and its computed metrics.
+/// Evaluates Dimension A (`D0`–`D8`) in the default Simplified Chinese locale.
 #[must_use]
 pub fn evaluate_dimension_a(
     session: &CleanedSession<'_>,
     metrics: &SessionMetrics,
     config: &EngineThresholds,
 ) -> DimensionAResult {
+    evaluate_dimension_a_localized(session, metrics, config, ReportLocale::ZhCn)
+}
+
+/// Evaluates Dimension A (`D0`–`D8`) over a cleaned session in the requested [`ReportLocale`].
+#[must_use]
+pub fn evaluate_dimension_a_localized(
+    session: &CleanedSession<'_>,
+    metrics: &SessionMetrics,
+    config: &EngineThresholds,
+    locale: ReportLocale,
+) -> DimensionAResult {
     let summary = summarize_telemetry(session, config);
 
     // D0: Discrete GPU present, but target game is rendering on an integrated GPU.
-    if let Some(d0) = detect_igpu_fallback(session, &summary) {
+    if let Some(d0) = detect_igpu_fallback(session, &summary, locale) {
         return DimensionAResult {
             primary: d0,
             secondary: None,
@@ -70,12 +82,12 @@ pub fn evaluate_dimension_a(
     let mut findings: Vec<BottleneckFinding> = Vec::new();
 
     // D2: Explicit thermal throttling (never triggered by power limit or PL2->PL1 clock drops).
-    if let Some(d2) = detect_thermal_throttling(&summary, config) {
+    if let Some(d2) = detect_thermal_throttling(&summary, config, locale) {
         findings.push(d2);
     }
 
     // D3: VRAM spill (strictly exempted on UMA iGPU / handheld APU architectures).
-    let d3_detected = if let Some(d3) = detect_vram_spill(&summary, config) {
+    let d3_detected = if let Some(d3) = detect_vram_spill(&summary, config, locale) {
         findings.push(d3);
         true
     } else {
@@ -83,13 +95,14 @@ pub fn evaluate_dimension_a(
     };
 
     // D4: Physical RAM paging (discounted when only mild collateral of D3 VRAM spill).
-    if let Some(d4) = detect_ram_paging(&summary, config, d3_detected) {
+    if let Some(d4) = detect_ram_paging(&summary, config, d3_detected, locale) {
         findings.push(d4);
     }
 
     // D1: Frame-rate cap / VSync / G-Sync + Reflex (checked when no hardware fault D2..D4).
     if findings.is_empty()
-        && let Some(d1) = detect_fps_cap(session, metrics, config, gpu_boosted, cpu_saturated)
+        && let Some(d1) =
+            detect_fps_cap(session, metrics, config, gpu_boosted, cpu_saturated, locale)
     {
         return DimensionAResult {
             primary: d1,
@@ -106,12 +119,20 @@ pub fn evaluate_dimension_a(
         gpu_boosted,
         gpu_downclocked,
         has_gpu_clock_or_power,
+        locale,
     ) {
         findings.push(d5);
     }
 
     // D6: Sustained CPU / memory subsystem bottleneck (cross-validated against CPU saturation).
-    if let Some(d6) = detect_cpu_bound(gpu_ratio, metrics, &summary, config, gpu_downclocked) {
+    if let Some(d6) = detect_cpu_bound(
+        gpu_ratio,
+        metrics,
+        &summary,
+        config,
+        gpu_downclocked,
+        locale,
+    ) {
         findings.push(d6);
     }
 
@@ -127,6 +148,17 @@ pub fn evaluate_dimension_a(
         };
     }
 
+    build_balanced_or_underutilized_result(gpu_ratio, &summary, config, locale)
+}
+
+fn build_balanced_or_underutilized_result(
+    gpu_ratio: Option<f64>,
+    summary: &TelemetrySummary<'_>,
+    config: &EngineThresholds,
+    locale: ReportLocale,
+) -> DimensionAResult {
+    let en = locale.is_english();
+
     // D8: Balanced workload when GPU_Bound_Ratio sits cleanly in (low, high).
     if let Some(ratio) = gpu_ratio
         && ratio > config.gpu_bound_ratio_low
@@ -136,9 +168,23 @@ pub fn evaluate_dimension_a(
             primary: BottleneckFinding {
                 kind: BottleneckKind::Balanced,
                 confidence: Confidence::Medium,
-                label: "硬件负载基本均衡".to_owned(),
-                summary: "当前 CPU 与显卡匹配较为均衡，未观测到明显的单一硬件短板。".to_owned(),
-                evidence: vec![format!("显卡干活比例中位数 {:.0}%", ratio * 100.0)],
+                label: if en {
+                    "Balanced Hardware Load"
+                } else {
+                    "硬件负载基本均衡"
+                }
+                .to_owned(),
+                summary: if en {
+                    "CPU and GPU load are reasonably balanced with no dominant single-component hardware bottleneck observed."
+                } else {
+                    "当前 CPU 与显卡匹配较为均衡，未观测到明显的单一硬件短板。"
+                }
+                .to_owned(),
+                evidence: vec![if en {
+                    format!("Median GPU Busy ratio {:.0}%", ratio * 100.0)
+                } else {
+                    format!("显卡干活比例中位数 {:.0}%", ratio * 100.0)
+                }],
             },
             secondary: None,
             severity: SeverityLight::Green,
@@ -148,25 +194,48 @@ pub fn evaluate_dimension_a(
     // D7: Honest low-confidence fallback when hardware is underutilized or evidence is missing.
     let mut evidence = Vec::new();
     if let Some(ratio) = gpu_ratio {
-        evidence.push(format!(
-            "显卡干活比例中位数 {:.0}%（未吃满）",
-            ratio * 100.0
-        ));
+        evidence.push(if en {
+            format!(
+                "Median GPU Busy ratio {:.0}% (underutilized)",
+                ratio * 100.0
+            )
+        } else {
+            format!("显卡干活比例中位数 {:.0}%（未吃满）", ratio * 100.0)
+        });
     } else {
-        evidence.push("缺少有效的 msGPUBusy 帧数据".to_owned());
+        evidence.push(
+            if en {
+                "Missing valid msGPUBusy frame timing data"
+            } else {
+                "缺少有效的 msGPUBusy 帧数据"
+            }
+            .to_owned(),
+        );
     }
     if let Some(core) = summary.cpu_max_core_median {
-        evidence.push(format!("CPU 单核最高负载中位数 {core:.0}%（未吃满）"));
+        evidence.push(if en {
+            format!("Median peak CPU core load {core:.0}% (underutilized)")
+        } else {
+            format!("CPU 单核最高负载中位数 {core:.0}%（未吃满）")
+        });
     }
 
     DimensionAResult {
         primary: BottleneckFinding {
             kind: BottleneckKind::UnderutilizedHardware,
             confidence: Confidence::Low,
-            label: "硬件均未跑满（疑似非硬件瓶颈）".to_owned(),
-            summary:
+            label: if en {
+                "Hardware Underutilized (Likely Non-Hardware Limit)"
+            } else {
+                "硬件均未跑满（疑似非硬件瓶颈）"
+            }
+            .to_owned(),
+            summary: if en {
+                "Neither CPU nor GPU is saturated and no thermal or memory fault was observed. Do not blindly upgrade hardware; check engine caps, Windows power plan, drivers, or network sync."
+            } else {
                 "CPU 与显卡均未满载且无明显温控/内存瓶颈，不建议盲目升级硬件；请优先排查游戏引擎上限、电源模式、驱动或网络同步。"
-                    .to_owned(),
+            }
+            .to_owned(),
             evidence,
         },
         secondary: None,
@@ -410,7 +479,9 @@ fn summarize_telemetry<'a>(
 fn detect_igpu_fallback(
     session: &CleanedSession<'_>,
     summary: &TelemetrySummary<'_>,
+    locale: ReportLocale,
 ) -> Option<BottleneckFinding> {
+    let en = locale.is_english();
     let discrete_gpu = session
         .archive
         .header
@@ -431,20 +502,46 @@ fn detect_igpu_fallback(
         return Some(BottleneckFinding {
             kind: BottleneckKind::IgpuFallback,
             confidence: Confidence::High,
-            label: "游戏误跑在核显上".to_owned(),
-            summary: format!(
-                "检测到本机配备独立显卡 {}，但当前游戏实际运行在集成核显 {} 上，请在系统图形设置中切换至高性能独显。",
-                discrete_gpu.name, active_gpu.name
-            ),
+            label: if en {
+                "Running on Integrated GPU"
+            } else {
+                "游戏误跑在核显上"
+            }
+            .to_owned(),
+            summary: if en {
+                format!(
+                    "Detected discrete GPU {}, but the game is actively rendering on integrated GPU {}. Assign this game to High Performance in Windows Graphics settings.",
+                    discrete_gpu.name, active_gpu.name
+                )
+            } else {
+                format!(
+                    "检测到本机配备独立显卡 {}，但当前游戏实际运行在集成核显 {} 上，请在系统图形设置中切换至高性能独显。",
+                    discrete_gpu.name, active_gpu.name
+                )
+            },
             evidence: vec![
-                format!(
-                    "活跃渲染设备：{} (PCI {})",
-                    active_gpu.name, active_gpu.pci_bus_id
-                ),
-                format!(
-                    "闲置独立显卡：{} (PCI {})",
-                    discrete_gpu.name, discrete_gpu.pci_bus_id
-                ),
+                if en {
+                    format!(
+                        "Active render GPU: {} (PCI {})",
+                        active_gpu.name, active_gpu.pci_bus_id
+                    )
+                } else {
+                    format!(
+                        "活跃渲染设备：{} (PCI {})",
+                        active_gpu.name, active_gpu.pci_bus_id
+                    )
+                },
+                if en {
+                    format!(
+                        "Idle discrete GPU: {} (PCI {})",
+                        discrete_gpu.name, discrete_gpu.pci_bus_id
+                    )
+                } else {
+                    format!(
+                        "闲置独立显卡：{} (PCI {})",
+                        discrete_gpu.name, discrete_gpu.pci_bus_id
+                    )
+                },
             ],
         });
     }
@@ -496,7 +593,9 @@ fn detect_fps_cap(
     config: &EngineThresholds,
     gpu_boosted: bool,
     cpu_saturated: bool,
+    locale: ReportLocale,
 ) -> Option<BottleneckFinding> {
+    let en = locale.is_english();
     if metrics.frame_time_cv > config.fps_cap_max_cv {
         return None;
     }
@@ -516,16 +615,26 @@ fn detect_fps_cap(
     if let Some(refresh) = session.archive.header.hardware.display_refresh_hz {
         let refresh_f = f64::from(refresh);
         if (fps - refresh_f).abs() / refresh_f <= config.fps_cap_tolerance_ratio {
-            matched_reason = Some(format!("贴合显示器刷新率 {refresh} Hz"));
+            matched_reason = Some(if en {
+                format!("Matches display refresh rate ({refresh} Hz)")
+            } else {
+                format!("贴合显示器刷新率 {refresh} Hz")
+            });
         } else {
             let offset = refresh_f - fps;
             let margin = 0.5;
             if offset >= config.gsync_reflex_offset_min_fps - margin
                 && offset <= config.gsync_reflex_offset_max_fps + margin
             {
-                matched_reason = Some(format!(
-                    "贴合 {refresh} Hz 显示器 G-Sync/FreeSync + Reflex 自动锁帧区间（约 {fps:.0} FPS）"
-                ));
+                matched_reason = Some(if en {
+                    format!(
+                        "Matches {refresh} Hz G-Sync/FreeSync + Reflex auto-cap band (~{fps:.0} FPS)"
+                    )
+                } else {
+                    format!(
+                        "贴合 {refresh} Hz 显示器 G-Sync/FreeSync + Reflex 自动锁帧区间（约 {fps:.0} FPS）"
+                    )
+                });
             }
         }
     }
@@ -534,7 +643,11 @@ fn detect_fps_cap(
         const COMMON_CAPS: [f64; 6] = [30.0, 60.0, 120.0, 144.0, 165.0, 240.0];
         for cap in COMMON_CAPS {
             if (fps - cap).abs() / cap <= config.fps_cap_tolerance_ratio {
-                matched_reason = Some(format!("贴合常见锁帧上限 {cap:.0} FPS"));
+                matched_reason = Some(if en {
+                    format!("Matches common integer FPS cap ({cap:.0} FPS)")
+                } else {
+                    format!("贴合常见锁帧上限 {cap:.0} FPS")
+                });
                 break;
             }
         }
@@ -544,15 +657,31 @@ fn detect_fps_cap(
     Some(BottleneckFinding {
         kind: BottleneckKind::FrameRateCapped,
         confidence: Confidence::High,
-        label: "已开启锁帧或垂直同步".to_owned(),
-        summary: "帧率稳定贴合上限且硬件留有余量，当前运行平稳，无需升级硬件。".to_owned(),
+        label: if en {
+            "Frame Rate Capped / VSync Active"
+        } else {
+            "已开启锁帧或垂直同步"
+        }
+        .to_owned(),
+        summary: if en {
+            "Frame pacing is locked smoothly to a cap with hardware headroom remaining; no hardware upgrade is needed."
+        } else {
+            "帧率稳定贴合上限且硬件留有余量，当前运行平稳，无需升级硬件。"
+        }
+        .to_owned(),
         evidence: vec![
             reason,
-            format!(
-                "有效平均帧 {:.1} FPS，帧时间变异系数 {:.1}%",
-                fps,
-                metrics.frame_time_cv * 100.0
-            ),
+            if en {
+                format!(
+                    "Effective Avg FPS {fps:.1}, frame-time CV {:.1}%",
+                    metrics.frame_time_cv * 100.0
+                )
+            } else {
+                format!(
+                    "有效平均帧 {fps:.1} FPS，帧时间变异系数 {:.1}%",
+                    metrics.frame_time_cv * 100.0
+                )
+            },
         ],
     })
 }
@@ -560,7 +689,9 @@ fn detect_fps_cap(
 fn detect_thermal_throttling(
     summary: &TelemetrySummary<'_>,
     config: &EngineThresholds,
+    locale: ReportLocale,
 ) -> Option<BottleneckFinding> {
+    let en = locale.is_english();
     let gpu_throttled = summary
         .gpu_temp_limited_ratio
         .is_some_and(|r| r >= config.thermal_limited_min_ratio);
@@ -572,25 +703,47 @@ fn detect_thermal_throttling(
 
     let mut evidence = Vec::new();
     if gpu_throttled && let Some(ratio) = summary.gpu_temp_limited_ratio {
-        let temp_note = summary
-            .gpu_temp_median_c
-            .map_or_else(String::new, |t| format!("，中位温度 {t:.0}°C"));
-        evidence.push(format!(
-            "显卡触发温度墙（GPUTemperatureLimited）占比 {:.0}%{temp_note}",
-            ratio * 100.0
-        ));
+        if en {
+            let temp_note = summary
+                .gpu_temp_median_c
+                .map_or_else(String::new, |t| format!(", median {t:.0}°C"));
+            evidence.push(format!(
+                "GPU hit thermal limit (GPUTemperatureLimited) {:.0}% of time{temp_note}",
+                ratio * 100.0
+            ));
+        } else {
+            let temp_note = summary
+                .gpu_temp_median_c
+                .map_or_else(String::new, |t| format!("，中位温度 {t:.0}°C"));
+            evidence.push(format!(
+                "显卡触发温度墙（GPUTemperatureLimited）占比 {:.0}%{temp_note}",
+                ratio * 100.0
+            ));
+        }
     }
     if cpu_throttled && let (Some(t), Some(tj)) = (summary.cpu_temp_median_c, summary.cpu_tjmax_c) {
-        evidence.push(format!(
-            "CPU 温度中位数 {t:.0}°C，持续逼近 TJMax ({tj:.0}°C)"
-        ));
+        evidence.push(if en {
+            format!("Median CPU temp {t:.0}°C, sustained near TJMax ({tj:.0}°C)")
+        } else {
+            format!("CPU 温度中位数 {t:.0}°C，持续逼近 TJMax ({tj:.0}°C)")
+        });
     }
 
     Some(BottleneckFinding {
         kind: BottleneckKind::ThermalThrottling,
         confidence: Confidence::High,
-        label: "撞温度墙降频".to_owned(),
-        summary: "明确观测到硬件触及温度上限并触发保护性降频，建议先清灰、换硅脂或调高散热模式，不要急着换配件。".to_owned(),
+        label: if en {
+            "Thermal Throttling"
+        } else {
+            "撞温度墙降频"
+        }
+        .to_owned(),
+        summary: if en {
+            "Hardware explicitly hit thermal limits and throttled clocks. Clean dust, repaste, or boost cooling before buying new parts."
+        } else {
+            "明确观测到硬件触及温度上限并触发保护性降频，建议先清灰、换硅脂或调高散热模式，不要急着换配件。"
+        }
+        .to_owned(),
         evidence,
     })
 }
@@ -598,7 +751,9 @@ fn detect_thermal_throttling(
 fn detect_vram_spill(
     summary: &TelemetrySummary<'_>,
     config: &EngineThresholds,
+    locale: ReportLocale,
 ) -> Option<BottleneckFinding> {
+    let en = locale.is_english();
     // Exempt UMA integrated GPUs / handheld APUs where GPU memory is unified with system RAM.
     if summary.active_gpu.is_some_and(|g| g.is_uma) {
         return None;
@@ -618,31 +773,59 @@ fn detect_vram_spill(
         return None;
     }
 
-    let mut evidence = vec![format!(
-        "专用显存占比中位数 {:.0}%",
-        dedicated_ratio * 100.0
-    )];
+    let mut evidence = vec![if en {
+        format!(
+            "Median dedicated VRAM usage {:.0}%",
+            dedicated_ratio * 100.0
+        )
+    } else {
+        format!("专用显存占比中位数 {:.0}%", dedicated_ratio * 100.0)
+    }];
     if let (Some(peak), Some(total)) = (summary.dedicated_vram_peak_gb, summary.total_vram_gb) {
-        evidence.push(format!("专用显存峰值 {peak:.1} / {total:.1} GB"));
+        evidence.push(if en {
+            format!("Peak dedicated VRAM {peak:.1} / {total:.1} GB")
+        } else {
+            format!("专用显存峰值 {peak:.1} / {total:.1} GB")
+        });
     }
     if delta_mb >= config.vram_shared_delta_min_mb {
-        evidence.push(format!(
-            "WDDM 共享显存较基线跃升 +{:.2} GB",
-            delta_mb / 1024.0
-        ));
+        evidence.push(if en {
+            format!(
+                "WDDM shared VRAM surged +{:.2} GB over baseline",
+                delta_mb / 1024.0
+            )
+        } else {
+            format!("WDDM 共享显存较基线跃升 +{:.2} GB", delta_mb / 1024.0)
+        });
     } else {
-        evidence.push(format!(
-            "WDDM 共享显存持续高位（中位数 {:.2} GB）",
-            median_shared_mb / 1024.0
-        ));
+        evidence.push(if en {
+            format!(
+                "WDDM shared VRAM remained elevated (median {:.2} GB)",
+                median_shared_mb / 1024.0
+            )
+        } else {
+            format!(
+                "WDDM 共享显存持续高位（中位数 {:.2} GB）",
+                median_shared_mb / 1024.0
+            )
+        });
     }
 
     Some(BottleneckFinding {
         kind: BottleneckKind::VramSpill,
         confidence: Confidence::High,
-        label: "爆显存（借用系统内存）".to_owned(),
-        summary: "专用显存已接近上限并持续溢出至慢速系统共享内存，优先调低贴图质量与高耗显存特效。"
-            .to_owned(),
+        label: if en {
+            "VRAM Exhausted (Shared Memory Spill)"
+        } else {
+            "爆显存（借用系统内存）"
+        }
+        .to_owned(),
+        summary: if en {
+            "Dedicated VRAM is near capacity and spilling into slow shared system memory. Lower texture quality and VRAM-heavy effects first."
+        } else {
+            "专用显存已接近上限并持续溢出至慢速系统共享内存，优先调低贴图质量与高耗显存特效。"
+        }
+        .to_owned(),
         evidence,
     })
 }
@@ -651,7 +834,9 @@ fn detect_ram_paging(
     summary: &TelemetrySummary<'_>,
     config: &EngineThresholds,
     d3_detected: bool,
+    locale: ReportLocale,
 ) -> Option<BottleneckFinding> {
+    let en = locale.is_english();
     let ram_ratio = summary.ram_used_ratio?;
     let page_reads = summary.page_reads_median?;
 
@@ -669,11 +854,29 @@ fn detect_ram_paging(
     Some(BottleneckFinding {
         kind: BottleneckKind::RamPaging,
         confidence: Confidence::High,
-        label: "系统内存不足（触发虚拟内存换页）".to_owned(),
-        summary: "物理内存占用持续超载并引发频繁硬分页读盘，建议关闭后台浏览器/软件，必要时扩充内存容量。".to_owned(),
+        label: if en {
+            "System RAM Exhausted (Disk Paging)"
+        } else {
+            "系统内存不足（触发虚拟内存换页）"
+        }
+        .to_owned(),
+        summary: if en {
+            "Physical RAM pressure is triggering sustained hard page faults from disk. Close background browsers/apps first, or upgrade RAM capacity."
+        } else {
+            "物理内存占用持续超载并引发频繁硬分页读盘，建议关闭后台浏览器/软件，必要时扩充内存容量。"
+        }
+        .to_owned(),
         evidence: vec![
-            format!("物理内存占用中位数 {:.0}%", ram_ratio * 100.0),
-            format!("硬分页读盘中位数 {page_reads:.0} 次/秒"),
+            if en {
+                format!("Median physical RAM usage {:.0}%", ram_ratio * 100.0)
+            } else {
+                format!("物理内存占用中位数 {:.0}%", ram_ratio * 100.0)
+            },
+            if en {
+                format!("Median hard page reads {page_reads:.0} /sec")
+            } else {
+                format!("硬分页读盘中位数 {page_reads:.0} 次/秒")
+            },
         ],
     })
 }
@@ -685,7 +888,9 @@ fn detect_gpu_bound(
     gpu_boosted: bool,
     gpu_downclocked: bool,
     has_clock_or_power: bool,
+    locale: ReportLocale,
 ) -> Option<BottleneckFinding> {
+    let en = locale.is_english();
     let ratio = gpu_ratio?;
     if ratio < config.gpu_bound_ratio_high {
         return None;
@@ -701,26 +906,58 @@ fn detect_gpu_bound(
         Confidence::Medium
     };
 
-    let mut evidence = vec![format!(
-        "显卡干活比例（GPU Busy）中位数 {:.0}%",
-        ratio * 100.0
-    )];
-    if let Some(freq_ratio) = summary.gpu_freq_ratio_median {
-        evidence.push(format!(
-            "显卡有效频率维持标称 {:.0}%（未节能降频）",
-            freq_ratio * 100.0
-        ));
-    } else if let Some(pwr_ratio) = summary.gpu_power_ratio_median {
-        evidence.push(format!("显卡功耗达功耗上限 {:.0}%", pwr_ratio * 100.0));
+    let mut evidence = vec![if en {
+        format!("Median GPU Busy ratio {:.0}%", ratio * 100.0)
     } else {
-        evidence.push("未获取到显卡频率/功耗交叉验证数据（置信度已下调）".to_owned());
+        format!("显卡干活比例（GPU Busy）中位数 {:.0}%", ratio * 100.0)
+    }];
+    if let Some(freq_ratio) = summary.gpu_freq_ratio_median {
+        evidence.push(if en {
+            format!(
+                "GPU effective clock held at {:.0}% of nominal (no idle downclocking)",
+                freq_ratio * 100.0
+            )
+        } else {
+            format!(
+                "显卡有效频率维持标称 {:.0}%（未节能降频）",
+                freq_ratio * 100.0
+            )
+        });
+    } else if let Some(pwr_ratio) = summary.gpu_power_ratio_median {
+        evidence.push(if en {
+            format!(
+                "GPU power reached {:.0}% of sustained limit",
+                pwr_ratio * 100.0
+            )
+        } else {
+            format!("显卡功耗达功耗上限 {:.0}%", pwr_ratio * 100.0)
+        });
+    } else {
+        evidence.push(
+            if en {
+                "GPU clock/power cross-check sensors unavailable (confidence downgraded)"
+            } else {
+                "未获取到显卡频率/功耗交叉验证数据（置信度已下调）"
+            }
+            .to_owned(),
+        );
     }
 
     Some(BottleneckFinding {
         kind: BottleneckKind::GpuBound,
         confidence,
-        label: "显卡算力瓶颈".to_owned(),
-        summary: "显卡持续满载工作且频率正常发挥，当前帧率主要受显卡渲染算力限制。".to_owned(),
+        label: if en {
+            "GPU Compute Bottleneck"
+        } else {
+            "显卡算力瓶颈"
+        }
+        .to_owned(),
+        summary: if en {
+            "The GPU is continuously saturated at active boost clocks; frame rate is primarily limited by GPU rendering throughput."
+        } else {
+            "显卡持续满载工作且频率正常发挥，当前帧率主要受显卡渲染算力限制。"
+        }
+        .to_owned(),
         evidence,
     })
 }
@@ -731,7 +968,9 @@ fn detect_cpu_bound(
     summary: &TelemetrySummary<'_>,
     config: &EngineThresholds,
     gpu_downclocked: bool,
+    locale: ReportLocale,
 ) -> Option<BottleneckFinding> {
+    let en = locale.is_english();
     let gpu_waiting = gpu_ratio.is_some_and(|r| r <= config.gpu_bound_ratio_low) || gpu_downclocked;
     if !gpu_waiting || !is_cpu_saturated(summary, metrics, config) {
         return None;
@@ -739,28 +978,57 @@ fn detect_cpu_bound(
 
     let mut evidence = Vec::new();
     if gpu_downclocked && let Some(freq_ratio) = summary.gpu_freq_ratio_median {
-        evidence.push(format!(
-            "显卡因等待前端出现明显节能降频（有效频率仅标称 {:.0}%）",
-            freq_ratio * 100.0
-        ));
+        evidence.push(if en {
+            format!(
+                "GPU downclocked while waiting on CPU (effective clock only {:.0}% of nominal)",
+                freq_ratio * 100.0
+            )
+        } else {
+            format!(
+                "显卡因等待前端出现明显节能降频（有效频率仅标称 {:.0}%）",
+                freq_ratio * 100.0
+            )
+        });
     } else if let Some(ratio) = gpu_ratio {
-        evidence.push(format!(
-            "显卡干活比例仅 {:.0}%（大量时间在等 CPU）",
-            ratio * 100.0
-        ));
+        evidence.push(if en {
+            format!(
+                "Median GPU Busy ratio only {:.0}% (GPU frequently waiting on CPU)",
+                ratio * 100.0
+            )
+        } else {
+            format!("显卡干活比例仅 {:.0}%（大量时间在等 CPU）", ratio * 100.0)
+        });
     }
     if let Some(core) = summary.cpu_max_core_median {
-        evidence.push(format!("CPU 单核最高负载中位数 {core:.0}%"));
+        evidence.push(if en {
+            format!("Median peak CPU core load {core:.0}%")
+        } else {
+            format!("CPU 单核最高负载中位数 {core:.0}%")
+        });
     }
     if let MetricValue::Available(cpu_ratio) = metrics.cpu_busy_ratio {
-        evidence.push(format!("CPU 帧处理耗时占比 {:.0}%", cpu_ratio * 100.0));
+        evidence.push(if en {
+            format!("CPU frame busy ratio {:.0}%", cpu_ratio * 100.0)
+        } else {
+            format!("CPU 帧处理耗时占比 {:.0}%", cpu_ratio * 100.0)
+        });
     }
 
     Some(BottleneckFinding {
         kind: BottleneckKind::CpuOrMemoryBound,
         confidence: Confidence::High,
-        label: "CPU / 内存子系统瓶颈".to_owned(),
-        summary: "显卡频繁空等或降频且 CPU 核心持续吃紧，降低常规画质往往收益极低，优先排查内存双通道/XMP 或降低人群/视距。".to_owned(),
+        label: if en {
+            "CPU / Memory Subsystem Bottleneck"
+        } else {
+            "CPU / 内存子系统瓶颈"
+        }
+        .to_owned(),
+        summary: if en {
+            "The GPU is idling or downclocking while CPU cores are heavily loaded. Lowering GPU settings helps little; check RAM XMP/dual-channel or lower crowd/view distance."
+        } else {
+            "显卡频繁空等或降频且 CPU 核心持续吃紧，降低常规画质往往收益极低，优先排查内存双通道/XMP 或降低人群/视距。"
+        }
+        .to_owned(),
         evidence,
     })
 }

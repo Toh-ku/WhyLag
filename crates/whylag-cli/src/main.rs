@@ -7,11 +7,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use whylag_engine::analyze_archive_default;
+use whylag_engine::analyze_archive_with_locale;
 use whylag_render::{RenderConfig, render_report_to_png_file, render_report_to_svg};
 #[cfg(windows)]
 use whylag_schema::MetricValue;
-use whylag_schema::{DiagnosisReport, read_archive_from_path};
+use whylag_schema::{DiagnosisReport, ReportLocale, read_archive_from_path};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -52,24 +52,32 @@ fn print_usage() {
     println!("Usage:");
     println!("  whylag-cli probe [--pid <PID>] [--secs <SECONDS>]");
     println!(
-        "  whylag-cli record --pid <PID> [--secs <SECONDS>] [--out <FILE>] [--sdk-dir <DIR>] [--system-service] [--analyze] [--png <PNG_PATH>]"
+        "  whylag-cli record --pid <PID> [--secs <SECONDS>] [--out <FILE>] [--sdk-dir <DIR>] [--system-service] [--analyze] [--lang <zh|en>] [--png <PNG_PATH>]"
     );
-    println!("  whylag-cli analyze <ARCHIVE_PATH> [--png <PNG_PATH>]");
+    println!("  whylag-cli analyze <ARCHIVE_PATH> [--lang <zh|en>] [--png <PNG_PATH>]");
     println!(
-        "  whylag-cli render <ARCHIVE_PATH> [--out <PNG_PATH>] [--svg-out <SVG_PATH>] [--scale <FACTOR>]"
+        "  whylag-cli render <ARCHIVE_PATH> [--out <PNG_PATH>] [--svg-out <SVG_PATH>] [--scale <FACTOR>] [--lang <zh|en>]"
     );
     println!("  whylag-cli verify-fixtures [--dir <FIXTURES_DIR>]");
+}
+
+fn parse_lang_flag(val: &str) -> Result<ReportLocale, String> {
+    ReportLocale::parse_tag(val).ok_or_else(|| {
+        format!("invalid `--lang` value `{val}` (expected `zh`, `zh-cn`, `en`, or `en-us`)")
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AnalyzeCliArgs {
     archive_path: PathBuf,
     png_out: Option<PathBuf>,
+    locale: ReportLocale,
 }
 
 fn parse_analyze_args(args: &[String]) -> Result<AnalyzeCliArgs, String> {
     let mut archive_path: Option<PathBuf> = None;
     let mut png_out: Option<PathBuf> = None;
+    let mut locale = ReportLocale::ZhCn;
     let mut idx = 0usize;
 
     while idx < args.len() {
@@ -80,6 +88,13 @@ fn parse_analyze_args(args: &[String]) -> Result<AnalyzeCliArgs, String> {
                     .get(idx)
                     .ok_or_else(|| "missing value after `--png`".to_owned())?;
                 png_out = Some(PathBuf::from(val));
+            }
+            "--lang" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--lang`".to_owned())?;
+                locale = parse_lang_flag(val)?;
             }
             arg if arg.starts_with('-') => {
                 return Err(format!("unknown `analyze` argument `{arg}`"));
@@ -99,12 +114,13 @@ fn parse_analyze_args(args: &[String]) -> Result<AnalyzeCliArgs, String> {
     Ok(AnalyzeCliArgs {
         archive_path,
         png_out,
+        locale,
     })
 }
 
 fn run_analyze(args: &[String]) -> Result<(), String> {
     let parsed = parse_analyze_args(args)?;
-    let report = analyze_archive_path(&parsed.archive_path)?;
+    let report = analyze_archive_path(&parsed.archive_path, parsed.locale)?;
     if let Some(png_path) = &parsed.png_out {
         export_png_card(&report, png_path, &RenderConfig::default())?;
     }
@@ -117,6 +133,7 @@ struct RenderCliArgs {
     out: PathBuf,
     svg_out: Option<PathBuf>,
     scale: f32,
+    locale: ReportLocale,
 }
 
 fn default_png_path_for_archive(archive_path: &Path) -> PathBuf {
@@ -141,6 +158,7 @@ fn parse_render_args(args: &[String]) -> Result<RenderCliArgs, String> {
     let mut out: Option<PathBuf> = None;
     let mut svg_out: Option<PathBuf> = None;
     let mut scale: f32 = 2.0;
+    let mut locale = ReportLocale::ZhCn;
     let mut idx = 0usize;
 
     while idx < args.len() {
@@ -171,6 +189,13 @@ fn parse_render_args(args: &[String]) -> Result<RenderCliArgs, String> {
                     return Err("`--scale` must be between 0.5 and 4.0".to_owned());
                 }
             }
+            "--lang" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--lang`".to_owned())?;
+                locale = parse_lang_flag(val)?;
+            }
             arg if arg.starts_with('-') => {
                 return Err(format!("unknown `render` argument `{arg}`"));
             }
@@ -193,6 +218,7 @@ fn parse_render_args(args: &[String]) -> Result<RenderCliArgs, String> {
         out,
         svg_out,
         scale,
+        locale,
     })
 }
 
@@ -200,7 +226,8 @@ fn run_render(args: &[String]) -> Result<(), String> {
     let parsed = parse_render_args(args)?;
     let archive = read_archive_from_path(&parsed.archive_path)
         .map_err(|e| format!("failed to read `{}`: {e}", parsed.archive_path.display()))?;
-    let report = analyze_archive_default(&archive).map_err(|e| format!("diagnosis failed: {e}"))?;
+    let report = analyze_archive_with_locale(&archive, parsed.locale)
+        .map_err(|e| format!("diagnosis failed: {e}"))?;
 
     let config = RenderConfig {
         scale: parsed.scale,
@@ -244,10 +271,11 @@ fn export_png_card(
     Ok(())
 }
 
-fn analyze_archive_path(path: &Path) -> Result<DiagnosisReport, String> {
+fn analyze_archive_path(path: &Path, locale: ReportLocale) -> Result<DiagnosisReport, String> {
     let archive = read_archive_from_path(path)
         .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
-    let report = analyze_archive_default(&archive).map_err(|e| format!("diagnosis failed: {e}"))?;
+    let report = analyze_archive_with_locale(&archive, locale)
+        .map_err(|e| format!("diagnosis failed: {e}"))?;
 
     println!("=== WhyLag Diagnosis Report ===");
     println!("Game:      {}", report.game_name);
@@ -312,6 +340,7 @@ struct RecordCliArgs {
     system_service: bool,
     analyze: bool,
     png_out: Option<PathBuf>,
+    locale: ReportLocale,
 }
 
 fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
@@ -322,6 +351,7 @@ fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
     let mut system_service = false;
     let mut analyze = false;
     let mut png_out: Option<PathBuf> = None;
+    let mut locale = ReportLocale::ZhCn;
     let mut idx = 0usize;
 
     while idx < args.len() {
@@ -370,6 +400,13 @@ fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
                 png_out = Some(PathBuf::from(val));
                 analyze = true;
             }
+            "--lang" => {
+                idx += 1;
+                let val = args
+                    .get(idx)
+                    .ok_or_else(|| "missing value after `--lang`".to_owned())?;
+                locale = parse_lang_flag(val)?;
+            }
             "--system-service" => system_service = true,
             "--analyze" => analyze = true,
             other => return Err(format!("unknown `record` argument `{other}`")),
@@ -388,6 +425,7 @@ fn parse_record_args(args: &[String]) -> Result<RecordCliArgs, String> {
         system_service,
         analyze,
         png_out,
+        locale,
     })
 }
 
@@ -507,7 +545,7 @@ fn run_record(args: &[String]) -> Result<(), String> {
                 parsed.pid
             );
         } else {
-            let report = analyze_archive_path(&summary.output_path)?;
+            let report = analyze_archive_path(&summary.output_path, parsed.locale)?;
             if let Some(png_path) = &parsed.png_out {
                 export_png_card(&report, png_path, &RenderConfig::default())?;
             }
@@ -833,10 +871,22 @@ mod tests {
         assert!((custom.scale - 1.5).abs() < 1e-6);
         assert!(parse_render_args(&to_args(&["a.zst", "--scale", "9.0"])).is_err());
 
-        let analyze = parse_analyze_args(&to_args(&["demo.whylag.jsonl.zst", "--png", "out.png"]))
-            .expect("analyze with png");
+        let analyze = parse_analyze_args(&to_args(&[
+            "demo.whylag.jsonl.zst",
+            "--png",
+            "out.png",
+            "--lang",
+            "en",
+        ]))
+        .expect("analyze with png and lang");
         assert_eq!(analyze.archive_path, PathBuf::from("demo.whylag.jsonl.zst"));
         assert_eq!(analyze.png_out, Some(PathBuf::from("out.png")));
+        assert_eq!(analyze.locale, ReportLocale::EnUs);
+        assert!(parse_analyze_args(&to_args(&["demo.zst", "--lang", "jp"])).is_err());
+
+        let en_render = parse_render_args(&to_args(&["demo.whylag.jsonl.zst", "--lang", "en-US"]))
+            .expect("render en");
+        assert_eq!(en_render.locale, ReportLocale::EnUs);
     }
 
     #[test]
@@ -962,7 +1012,7 @@ mod tests {
             markers: Vec::new(),
         };
 
-        let report = analyze_archive_default(&archive).expect("diagnosis succeeds");
+        let report = whylag_engine::analyze_archive_default(&archive).expect("diagnosis succeeds");
         assert_eq!(report.metrics.total_stutters, 2);
         assert!(
             report

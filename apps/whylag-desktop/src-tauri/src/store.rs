@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use whylag_engine::analyze_archive_with_locale;
 use whylag_schema::{
-    Confidence, DiagnosisReport, SeverityLight, contains_personal_path, read_archive_from_path,
-    validate_archive,
+    BottleneckKind, Confidence, DiagnosisReport, ReportLocale, SeverityLight,
+    contains_personal_path, read_archive_from_path, validate_archive,
 };
 
 use crate::error::DesktopError;
@@ -37,6 +38,9 @@ pub struct DesktopSettings {
     pub notifications_enabled: bool,
     /// Optional local override path to a directory containing `PresentMon` SDK binaries.
     pub presentmon_sdk_dir: Option<String>,
+    /// Preferred UI and diagnosis report language (`zh-cn` or `en-us`).
+    #[serde(default)]
+    pub language: ReportLocale,
 }
 
 impl Default for DesktopSettings {
@@ -47,6 +51,7 @@ impl Default for DesktopSettings {
             sound_volume: 80,
             notifications_enabled: true,
             presentmon_sdk_dir: None,
+            language: ReportLocale::ZhCn,
         }
     }
 }
@@ -81,8 +86,11 @@ pub struct HistorySummary {
     pub game_name: String,
     /// Top-level traffic-light severity indicator.
     pub severity: SeverityLight,
-    /// Short Chinese label of the primary bottleneck.
+    /// Short localized label of the primary bottleneck.
     pub primary_label: String,
+    /// Structured primary bottleneck kind for instant UI localization across language switches.
+    #[serde(default)]
+    pub primary_kind: Option<BottleneckKind>,
     /// Confidence level of the primary finding.
     pub primary_confidence: Confidence,
     /// Effective average FPS.
@@ -209,6 +217,7 @@ impl LocalStore {
             game_name: report.game_name.clone(),
             severity: report.severity,
             primary_label: report.primary.label.clone(),
+            primary_kind: Some(report.primary.kind),
             primary_confidence: report.primary.confidence,
             avg_fps: report.metrics.avg_fps,
             one_percent_low_fps: report.metrics.one_percent_low_fps,
@@ -248,6 +257,34 @@ impl LocalStore {
         let raw = fs::read_to_string(report_path)?;
         let report: DiagnosisReport = serde_json::from_str(&raw)?;
         Ok(HistoryRecord { summary, report })
+    }
+
+    /// Loads a full [`HistoryRecord`] and, when its stored language differs from `locale` and
+    /// a sanitized `.whylag.jsonl.zst` archive copy is available, re-runs offline diagnosis in
+    /// `locale` so both the UI and exported PNG match the active language (`ADR-0005`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::NotFound`] if the entry does not exist, or an I/O / parse error.
+    pub fn load_record_for_locale(
+        &self,
+        id: &str,
+        locale: ReportLocale,
+    ) -> Result<HistoryRecord, DesktopError> {
+        let mut record = self.load_record(id)?;
+        if record.report.locale != locale
+            && let Ok(archive_path) = self.stored_archive_path(id)
+            && let Ok(archive) = read_archive_from_path(&archive_path)
+            && let Ok(localized_report) = analyze_archive_with_locale(&archive, locale)
+        {
+            record
+                .summary
+                .primary_label
+                .clone_from(&localized_report.primary.label);
+            record.summary.primary_kind = Some(localized_report.primary.kind);
+            record.report = localized_report;
+        }
+        Ok(record)
     }
 
     /// Returns the stored sanitized `.whylag.jsonl.zst` archive path for `id`, if present.
@@ -510,6 +547,7 @@ mod tests {
     fn sample_report(name: &str) -> DiagnosisReport {
         DiagnosisReport {
             schema_version: SCHEMA_VERSION,
+            locale: whylag_schema::ReportLocale::ZhCn,
             game_name: name.to_owned(),
             resolution: None,
             effective_duration_secs: 60.0,
@@ -591,15 +629,26 @@ mod tests {
                 sound_volume: 150,
                 notifications_enabled: true,
                 presentmon_sdk_dir: Some("  ".to_owned()),
+                language: ReportLocale::EnUs,
             })
             .expect("save settings");
 
         assert_eq!(saved.hotkey, "F10");
         assert_eq!(saved.sound_volume, 100);
         assert_eq!(saved.presentmon_sdk_dir, None);
+        assert_eq!(saved.language, ReportLocale::EnUs);
 
         let reloaded = store.load_settings().expect("reload settings");
         assert_eq!(reloaded, saved);
+
+        // Legacy settings.json without `language` must default to ZhCn.
+        fs::write(
+            store.settings_path(),
+            r#"{"hotkey":"F9","sound_enabled":true,"sound_volume":80,"notifications_enabled":true,"presentmon_sdk_dir":null}"#,
+        )
+        .expect("write legacy settings");
+        let legacy = store.load_settings().expect("load legacy settings");
+        assert_eq!(legacy.language, ReportLocale::ZhCn);
 
         let _ = fs::remove_dir_all(&dir);
     }

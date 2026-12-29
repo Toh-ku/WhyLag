@@ -2,12 +2,12 @@
 
 use whylag_schema::{
     ActionPriority, ActionRecommendation, BottleneckFinding, BottleneckKind, Confidence, DiskType,
-    StutterCause,
+    ReportLocale, StutterCause,
 };
 
 use crate::dimension_b::DimensionBResult;
 
-/// Generates an ordered, deduplicated action checklist from Dimension A and Dimension B findings.
+/// Generates an ordered, deduplicated action checklist in the default Simplified Chinese locale.
 ///
 /// Guarantees:
 /// - Actions are always ordered `FreeImmediate` -> `MaintenanceOrBackground` -> `HardwareUpgrade`.
@@ -19,13 +19,31 @@ pub fn build_recommendations(
     stutters: &DimensionBResult,
     game_disk_type: DiskType,
 ) -> Vec<ActionRecommendation> {
+    build_recommendations_localized(
+        primary,
+        secondary,
+        stutters,
+        game_disk_type,
+        ReportLocale::ZhCn,
+    )
+}
+
+/// Generates an ordered, deduplicated action checklist in the requested [`ReportLocale`].
+#[must_use]
+pub fn build_recommendations_localized(
+    primary: &BottleneckFinding,
+    secondary: Option<&BottleneckFinding>,
+    stutters: &DimensionBResult,
+    game_disk_type: DiskType,
+    locale: ReportLocale,
+) -> Vec<ActionRecommendation> {
     let mut actions = Vec::new();
 
-    add_bottleneck_actions(primary, &mut actions);
+    add_bottleneck_actions(primary, locale, &mut actions);
     if let Some(sec) = secondary {
-        add_bottleneck_actions(sec, &mut actions);
+        add_bottleneck_actions(sec, locale, &mut actions);
     }
-    add_stutter_actions(stutters, game_disk_type, &mut actions);
+    add_stutter_actions(stutters, game_disk_type, locale, &mut actions);
 
     // Strip any paid hardware upgrade suggestions when primary diagnosis is non-upgradeable
     // or low-confidence.
@@ -60,10 +78,25 @@ fn push_action(
     });
 }
 
-fn add_bottleneck_actions(finding: &BottleneckFinding, out: &mut Vec<ActionRecommendation>) {
+fn add_bottleneck_actions(
+    finding: &BottleneckFinding,
+    locale: ReportLocale,
+    out: &mut Vec<ActionRecommendation>,
+) {
     let allow_upgrade = finding.confidence >= Confidence::Medium;
+    if locale.is_english() {
+        add_bottleneck_actions_en(finding.kind, allow_upgrade, out);
+    } else {
+        add_bottleneck_actions_zh(finding.kind, allow_upgrade, out);
+    }
+}
 
-    match finding.kind {
+fn add_bottleneck_actions_zh(
+    kind: BottleneckKind,
+    allow_upgrade: bool,
+    out: &mut Vec<ActionRecommendation>,
+) {
+    match kind {
         BottleneckKind::IgpuFallback => push_action(
             out,
             ActionPriority::FreeImmediate,
@@ -161,37 +194,171 @@ fn add_bottleneck_actions(finding: &BottleneckFinding, out: &mut Vec<ActionRecom
     }
 }
 
+fn add_bottleneck_actions_en(
+    kind: BottleneckKind,
+    allow_upgrade: bool,
+    out: &mut Vec<ActionRecommendation>,
+) {
+    match kind {
+        BottleneckKind::IgpuFallback => push_action(
+            out,
+            ActionPriority::FreeImmediate,
+            "Free Quick Win",
+            "Open Windows Settings -> System -> Display -> Graphics and assign this game to High Performance (discrete GPU). On laptops, also plug in the original AC adapter.",
+        ),
+        BottleneckKind::FrameRateCapped => push_action(
+            out,
+            ActionPriority::FreeImmediate,
+            "No Action Needed",
+            "Frame pacing is already smooth against a frame-rate cap or VSync. Only raise the cap in-game or in your GPU driver if you want higher FPS.",
+        ),
+        BottleneckKind::ThermalThrottling => push_action(
+            out,
+            ActionPriority::MaintenanceOrBackground,
+            "Check Cooling First",
+            "Clean dust from vents/fans, replace aged thermal paste, elevate laptop intake vents, or switch to a higher fan profile. Fix thermal throttling before considering hardware upgrades.",
+        ),
+        BottleneckKind::VramSpill => {
+            push_action(
+                out,
+                ActionPriority::FreeImmediate,
+                "Free Quick Win",
+                "Lower in-game Texture Quality by one tier first, and disable VRAM-heavy Ray Tracing or ultra-HD texture packs.",
+            );
+            if allow_upgrade {
+                push_action(
+                    out,
+                    ActionPriority::HardwareUpgrade,
+                    "Upgrade Direction",
+                    "VRAM capacity is the main bottleneck. If upgrading, prioritize a discrete GPU with at least 12 GB of VRAM.",
+                );
+            }
+        }
+        BottleneckKind::RamPaging => {
+            push_action(
+                out,
+                ActionPriority::MaintenanceOrBackground,
+                "Free Quick Win",
+                "Close memory-heavy browsers, screen recorders, and background resident apps before launching the game to free physical RAM.",
+            );
+            if allow_upgrade {
+                push_action(
+                    out,
+                    ActionPriority::HardwareUpgrade,
+                    "Upgrade Direction",
+                    "System RAM exhaustion is forcing heavy disk paging. Expanding to 32 GB dual-channel RAM offers the highest value upgrade.",
+                );
+            }
+        }
+        BottleneckKind::GpuBound => {
+            push_action(
+                out,
+                ActionPriority::FreeImmediate,
+                "Free Quick Win",
+                "Enable DLSS / FSR / XeSS in Quality mode, or lower GPU-heavy settings such as Shadows, Volumetric Fog, and Global Illumination.",
+            );
+            if allow_upgrade {
+                push_action(
+                    out,
+                    ActionPriority::HardwareUpgrade,
+                    "Upgrade Direction",
+                    "GPU compute throughput is the primary bottleneck. Upgrading to a faster GPU tier delivers the most direct frame-rate gain.",
+                );
+            }
+        }
+        BottleneckKind::CpuOrMemoryBound => {
+            push_action(
+                out,
+                ActionPriority::FreeImmediate,
+                "Free Quick Win",
+                "Lowering GPU settings like textures/shadows helps little here. Reduce Crowd Density, View Distance, and Simulation Detail, and verify XMP/EXPO and dual-channel RAM in BIOS.",
+            );
+            if allow_upgrade {
+                push_action(
+                    out,
+                    ActionPriority::HardwareUpgrade,
+                    "Upgrade Direction",
+                    "The bottleneck leans toward CPU and memory latency. If upgrading, prioritize a CPU platform with stronger single-thread performance and larger cache rather than a GPU swap.",
+                );
+            }
+        }
+        BottleneckKind::UnderutilizedHardware => push_action(
+            out,
+            ActionPriority::MaintenanceOrBackground,
+            "Free Checklist",
+            "Check that Windows Power Plan is not on Power Saver, update GPU drivers, and inspect game engine limits or network sync. Evidence does not support buying new hardware.",
+        ),
+        BottleneckKind::Balanced => push_action(
+            out,
+            ActionPriority::FreeImmediate,
+            "Optional Tuning",
+            "CPU and GPU load are well balanced. To raise FPS further, adjust overall graphics presets or enable upscaling.",
+        ),
+    }
+}
+
 fn add_stutter_actions(
     stutters: &DimensionBResult,
     game_disk_type: DiskType,
+    locale: ReportLocale,
     out: &mut Vec<ActionRecommendation>,
 ) {
+    let en = locale.is_english();
     for item in &stutters.breakdown {
         match item.cause {
             StutterCause::BackgroundProcess => push_action(
                 out,
                 ActionPriority::MaintenanceOrBackground,
-                "清理后台干扰",
-                format!("游玩前暂停或退出抢占资源的后台程序（{}）。", item.detail),
+                if en {
+                    "Close Background Apps"
+                } else {
+                    "清理后台干扰"
+                },
+                if en {
+                    format!(
+                        "Pause or close background apps competing for CPU or disk I/O ({}).",
+                        item.detail
+                    )
+                } else {
+                    format!("游玩前暂停或退出抢占资源的后台程序（{}）。", item.detail)
+                },
             ),
             StutterCause::DiskReadLatency => {
                 let detail = if game_disk_type == DiskType::Hdd {
-                    "检测到游戏安装在机械硬盘（HDD）且加载卡顿明显，强烈建议将游戏迁移至 NVMe SSD。"
+                    if en {
+                        "Game is installed on a mechanical HDD with severe streaming stutters. Moving the game to an NVMe SSD is strongly recommended."
+                    } else {
+                        "检测到游戏安装在机械硬盘（HDD）且加载卡顿明显，强烈建议将游戏迁移至 NVMe SSD。"
+                    }
+                } else if en {
+                    "Detected repeated high-latency game drive reads. Keep > 15% free drive space and pause background downloads or antivirus scans."
                 } else {
                     "检测到多次游戏盘高延迟读盘，请检查硬盘剩余空间（建议保留 > 15% 空余）及后台下载/杀毒扫描干扰。"
                 };
                 push_action(
                     out,
                     ActionPriority::MaintenanceOrBackground,
-                    "优化硬盘加载",
+                    if en {
+                        "Storage Optimization"
+                    } else {
+                        "优化硬盘加载"
+                    },
                     detail,
                 );
             }
             StutterCause::CpuSpikeOrShaderCompile => push_action(
                 out,
                 ActionPriority::FreeImmediate,
-                "非硬件故障提示",
-                "部分瞬时卡顿符合首次进入新场景的着色器编译特征，通常在游玩一段时间或等待着色器预编译完成后会自然缓解。",
+                if en {
+                    "Non-Hardware Note"
+                } else {
+                    "非硬件故障提示"
+                },
+                if en {
+                    "Some stutters match shader compilation or first-time area traversal spikes and typically smooth out after shader caches warm up."
+                } else {
+                    "部分瞬时卡顿符合首次进入新场景的着色器编译特征，通常在游玩一段时间或等待着色器预编译完成后会自然缓解。"
+                },
             ),
             StutterCause::VramSpill | StutterCause::RamPaging | StutterCause::NoHardwareAnomaly => {
             }

@@ -319,6 +319,7 @@ fn rejects_invalid_numeric_bounds_in_writer() {
 fn diagnosis_report_json_roundtrip() {
     let report = DiagnosisReport {
         schema_version: SCHEMA_VERSION,
+        locale: whylag_schema::ReportLocale::ZhCn,
         game_name: "黑神话：悟空".to_owned(),
         resolution: Some(Resolution {
             width: 2560,
@@ -381,4 +382,23 @@ fn diagnosis_report_json_roundtrip() {
     let json = serde_json::to_string_pretty(&report).expect("serialize report");
     let decoded: DiagnosisReport = serde_json::from_str(&json).expect("deserialize report");
     assert_eq!(report, decoded);
+
+    // Backward compatibility: legacy JSON without `locale` defaults to `ZhCn`.
+    let mut value: serde_json::Value = serde_json::from_str(&json).expect("json value");
+    value
+        .as_object_mut()
+        .expect("report object")
+        .remove("locale");
+    let legacy: DiagnosisReport =
+        serde_json::from_value(value).expect("legacy report deserializes");
+    assert_eq!(legacy.locale, whylag_schema::ReportLocale::ZhCn);
+    assert_eq!(
+        whylag_schema::ReportLocale::parse_tag("en-US"),
+        Some(whylag_schema::ReportLocale::EnUs)
+    );
+    assert_eq!(
+        whylag_schema::ReportLocale::parse_tag("zh"),
+        Some(whylag_schema::ReportLocale::ZhCn)
+    );
+    assert_eq!(whylag_schema::ReportLocale::parse_tag("fr"), None);
 }

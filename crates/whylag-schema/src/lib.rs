@@ -31,5 +31,5 @@ pub use trace::{
 };
 pub use types::{
     ActionPriority, BottleneckKind, Confidence, DiskType, FrameType, MetricValue, PresentMode,
-    QpcTick, SCHEMA_VERSION, SeverityLight, StutterCause,
+    QpcTick, ReportLocale, SCHEMA_VERSION, SeverityLight, StutterCause,
 };

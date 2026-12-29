@@ -12,36 +12,47 @@ pub mod error;
 pub mod metrics;
 
 use whylag_schema::{
-    DiagnosisReport, DiskType, FluencyMetrics, HardwareProfile, Resolution, SCHEMA_VERSION,
-    TraceArchive,
+    DiagnosisReport, DiskType, FluencyMetrics, HardwareProfile, ReportLocale, Resolution,
+    SCHEMA_VERSION, TraceArchive,
 };
 
-pub use advice::build_recommendations;
+pub use advice::{build_recommendations, build_recommendations_localized};
 pub use cleaner::{CleanedSession, CleaningBreakdown, TickInterval, clean_archive};
 pub use config::EngineThresholds;
-pub use dimension_a::{DimensionAResult, evaluate_dimension_a};
-pub use dimension_b::{DimensionBResult, StutterEvent, evaluate_dimension_b};
+pub use dimension_a::{DimensionAResult, evaluate_dimension_a, evaluate_dimension_a_localized};
+pub use dimension_b::{
+    DimensionBResult, StutterEvent, evaluate_dimension_b, evaluate_dimension_b_localized,
+};
 pub use error::EngineError;
 pub use metrics::{SessionMetrics, compute_metrics};
 
-/// Runs the complete offline diagnosis pipeline over a [`TraceArchive`] using default thresholds.
+/// Runs the complete offline diagnosis pipeline over a [`TraceArchive`] using default thresholds
+/// and the default Simplified Chinese (`zh-CN`) locale.
 ///
 /// # Errors
 ///
 /// Returns [`EngineError`] if schema validation fails, no valid frames exist, or effective
 /// gameplay duration after dirty-segment filtering is below the minimum threshold.
 pub fn analyze_archive_default(archive: &TraceArchive) -> Result<DiagnosisReport, EngineError> {
-    analyze_archive(archive, &EngineThresholds::default())
+    analyze_archive_localized(archive, &EngineThresholds::default(), ReportLocale::ZhCn)
 }
 
-/// Runs the complete offline diagnosis pipeline over a [`TraceArchive`] with explicit thresholds.
+/// Runs the complete offline diagnosis pipeline over a [`TraceArchive`] using default thresholds
+/// and the requested [`ReportLocale`].
 ///
-/// Pipeline stages:
-/// 1. Schema validation & dirty-segment cleaning ([`clean_archive`])
-/// 2. Display-interval fluency & frame-generation metrics ([`compute_metrics`])
-/// 3. Dimension A `D0`–`D8` multi-factor cross-validation ([`evaluate_dimension_a`])
-/// 4. Dimension B transient stutter causal absorption chain ([`evaluate_dimension_b`])
-/// 5. Prioritized action checklist generation ([`build_recommendations`])
+/// # Errors
+///
+/// Returns [`EngineError`] if schema validation fails, no valid frames exist, or effective
+/// gameplay duration after dirty-segment filtering is below the minimum threshold.
+pub fn analyze_archive_with_locale(
+    archive: &TraceArchive,
+    locale: ReportLocale,
+) -> Result<DiagnosisReport, EngineError> {
+    analyze_archive_localized(archive, &EngineThresholds::default(), locale)
+}
+
+/// Runs the complete offline diagnosis pipeline over a [`TraceArchive`] with explicit thresholds
+/// and the default Simplified Chinese (`zh-CN`) locale.
 ///
 /// # Errors
 ///
@@ -51,15 +62,38 @@ pub fn analyze_archive(
     archive: &TraceArchive,
     config: &EngineThresholds,
 ) -> Result<DiagnosisReport, EngineError> {
+    analyze_archive_localized(archive, config, ReportLocale::ZhCn)
+}
+
+/// Runs the complete offline diagnosis pipeline over a [`TraceArchive`] with explicit thresholds
+/// and an explicit [`ReportLocale`].
+///
+/// Pipeline stages:
+/// 1. Schema validation & dirty-segment cleaning ([`clean_archive`])
+/// 2. Display-interval fluency & frame-generation metrics ([`compute_metrics`])
+/// 3. Dimension A `D0`–`D8` multi-factor cross-validation ([`evaluate_dimension_a_localized`])
+/// 4. Dimension B transient stutter causal absorption chain ([`evaluate_dimension_b_localized`])
+/// 5. Prioritized action checklist generation ([`build_recommendations_localized`])
+///
+/// # Errors
+///
+/// Returns [`EngineError`] if schema validation fails, no valid frames exist, or effective
+/// gameplay duration is below `config.min_effective_duration_secs`.
+pub fn analyze_archive_localized(
+    archive: &TraceArchive,
+    config: &EngineThresholds,
+    locale: ReportLocale,
+) -> Result<DiagnosisReport, EngineError> {
     let cleaned = clean_archive(archive, config)?;
     let metrics = compute_metrics(&cleaned, config)?;
-    let dim_a = evaluate_dimension_a(&cleaned, &metrics, config);
-    let dim_b = evaluate_dimension_b(&cleaned, &metrics, config);
-    let actions = build_recommendations(
+    let dim_a = evaluate_dimension_a_localized(&cleaned, &metrics, config, locale);
+    let dim_b = evaluate_dimension_b_localized(&cleaned, &metrics, config, locale);
+    let actions = build_recommendations_localized(
         &dim_a.primary,
         dim_a.secondary.as_ref(),
         &dim_b,
         archive.header.hardware.game_disk_type,
+        locale,
     );
 
     let game_name = archive
@@ -79,6 +113,7 @@ pub fn analyze_archive(
 
     Ok(DiagnosisReport {
         schema_version: SCHEMA_VERSION,
+        locale,
         game_name,
         resolution,
         effective_duration_secs: cleaned.effective_duration_secs,

@@ -7,6 +7,44 @@ use serde::{Deserialize, Serialize};
 /// Current supported schema version for `.whylag.jsonl.zst` archives and reports.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// Output language for diagnosis reports, rendered cards, CLI summaries, and desktop UI.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReportLocale {
+    /// Simplified Chinese (`zh-CN`), the default locale.
+    #[default]
+    ZhCn,
+    /// English (`en-US`).
+    EnUs,
+}
+
+impl ReportLocale {
+    /// Returns `true` when this locale is English (`en-US`).
+    #[must_use]
+    pub const fn is_english(self) -> bool {
+        matches!(self, Self::EnUs)
+    }
+
+    /// Returns the BCP-47 language tag (`"zh-CN"` or `"en-US"`).
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+            Self::EnUs => "en-US",
+        }
+    }
+
+    /// Parses a user-facing language tag (`zh`, `zh-cn`, `en`, `en-us`, case-insensitive).
+    #[must_use]
+    pub fn parse_tag(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "zh" | "zh-cn" | "zh_cn" | "cn" | "chinese" => Some(Self::ZhCn),
+            "en" | "en-us" | "en_us" | "us" | "english" => Some(Self::EnUs),
+            _ => None,
+        }
+    }
+}
+
 /// Raw monotonic tick captured from Windows `QueryPerformanceCounter` (QPC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

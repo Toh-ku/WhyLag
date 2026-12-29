@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    ActionPriority, BottleneckKind, Confidence, MetricValue, SeverityLight, StutterCause,
+    ActionPriority, BottleneckKind, Confidence, MetricValue, ReportLocale, SeverityLight,
+    StutterCause,
 };
 
 /// Pixel dimensions for display or swapchain resolution.
@@ -92,6 +93,9 @@ pub struct ProMetricsSummary {
 pub struct DiagnosisReport {
     /// Schema version matching [`crate::SCHEMA_VERSION`].
     pub schema_version: u32,
+    /// Output language used to generate user-facing text in this report.
+    #[serde(default)]
+    pub locale: ReportLocale,
     /// Sanitized game display title or process basename.
     pub game_name: String,
     /// Detected game or display resolution, if available.

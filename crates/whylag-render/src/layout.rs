@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use whylag_schema::{
-    ActionPriority, Confidence, DiagnosisReport, MetricValue, SeverityLight, StutterCause,
-    contains_personal_path,
+    ActionPriority, Confidence, DiagnosisReport, MetricValue, ReportLocale, SeverityLight,
+    StutterCause, contains_personal_path,
 };
 
 use crate::error::RenderError;
@@ -245,9 +245,14 @@ pub fn build_diagnosis_svg(
     let x_left = OUTER_PAD + 4.0;
     let x_right = CARD_LOGICAL_WIDTH - OUTER_PAD - 4.0;
     let ver = env!("CARGO_PKG_VERSION");
+    let footer_left = if report.locale.is_english() {
+        "100% Local &amp; Offline · Privacy Sanitized"
+    } else {
+        "100% 本地离线诊断 · 已自动脱敏处理"
+    };
     let _ = writeln!(
         body,
-        r#"  <text x="{x_left:.1}" y="{footer_y:.1}" class="muted" font-size="12">100% 本地离线诊断 · 已自动脱敏处理</text>"#,
+        r#"  <text x="{x_left:.1}" y="{footer_y:.1}" class="muted" font-size="12">{footer_left}</text>"#,
     );
     let _ = writeln!(
         body,
@@ -303,23 +308,33 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
         r#"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="4" rx="2" fill="url(#brandGrad)"/>"#,
     );
 
+    let en = report.locale.is_english();
     let x0 = OUTER_PAD + CARD_PAD_X;
     let brand_y = y + 32.0;
-    let x_sub = x0 + 114.0;
+    let (brand_title, brand_sub, x_sub) = if en {
+        (
+            "WhyLag",
+            "PC Game Stutter &amp; Bottleneck Doctor",
+            x0 + 62.0,
+        )
+    } else {
+        ("WhyLag · 为啥卡", "PC 游戏卡顿与硬件瓶颈诊断卡", x0 + 114.0)
+    };
     let _ = writeln!(
         out,
-        r##"  <text x="{x0:.1}" y="{brand_y:.1}" fill="#38BDF8" font-size="13" font-weight="700">WhyLag · 为啥卡</text>"##,
+        r##"  <text x="{x0:.1}" y="{brand_y:.1}" fill="#38BDF8" font-size="13" font-weight="700">{brand_title}</text>"##,
     );
     let _ = writeln!(
         out,
-        r#"  <text x="{x_sub:.1}" y="{brand_y:.1}" class="muted" font-size="12">PC 游戏卡顿与硬件瓶颈诊断卡</text>"#,
+        r#"  <text x="{x_sub:.1}" y="{brand_y:.1}" class="muted" font-size="12">{brand_sub}</text>"#,
     );
 
     let mut pill_x_right = OUTER_PAD + INNER_WIDTH - CARD_PAD_X;
-    let (fg_text, fg_pill_bg, fg_text_color) = if report.frame_gen_detected {
-        ("帧生成: 已开启", "#312E81", "#C7D2FE")
-    } else {
-        ("帧生成: 未开启", "#1E293B", "#94A3B8")
+    let (fg_text, fg_pill_bg, fg_text_color) = match (en, report.frame_gen_detected) {
+        (true, true) => ("Frame Gen: ON", "#312E81", "#C7D2FE"),
+        (true, false) => ("Frame Gen: OFF", "#1E293B", "#94A3B8"),
+        (false, true) => ("帧生成: 已开启", "#312E81", "#C7D2FE"),
+        (false, false) => ("帧生成: 未开启", "#1E293B", "#94A3B8"),
     };
     pill_x_right = draw_right_pill(
         out,
@@ -331,10 +346,17 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
         11.5,
     );
 
-    let dur_text = format!(
-        "有效时长 {}",
-        format_duration(report.effective_duration_secs)
-    );
+    let dur_text = if en {
+        format!(
+            "Effective {}",
+            format_duration(report.effective_duration_secs)
+        )
+    } else {
+        format!(
+            "有效时长 {}",
+            format_duration(report.effective_duration_secs)
+        )
+    };
     pill_x_right = draw_right_pill(
         out,
         pill_x_right - 8.0,
@@ -378,20 +400,25 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
     y + card_h
 }
 
-fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
-    let (accent, tint_bg, border, light_label) = severity_palette(report.severity);
-    let summary_lines = wrap_text(&report.primary.summary, 102.0);
-
-    let mut evidence_lines: Vec<String> = Vec::new();
-    for ev in &report.primary.evidence {
+fn wrap_evidence_lines(evidence: &[String]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for ev in evidence {
         for (idx, wrapped) in wrap_text(ev, 108.0).into_iter().enumerate() {
             if idx == 0 {
-                evidence_lines.push(format!("• {wrapped}"));
+                lines.push(format!("• {wrapped}"));
             } else {
-                evidence_lines.push(format!("  {wrapped}"));
+                lines.push(format!("  {wrapped}"));
             }
         }
     }
+    lines
+}
+
+fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
+    let en = report.locale.is_english();
+    let (accent, tint_bg, border, light_label) = severity_palette(report.severity, report.locale);
+    let summary_lines = wrap_text(&report.primary.summary, 102.0);
+    let evidence_lines = wrap_evidence_lines(&report.primary.evidence);
 
     let sec_h = if report.secondary.is_some() {
         28.0
@@ -425,14 +452,22 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         out,
         r#"  <circle cx="{cx:.1}" cy="{cy:.1}" r="7" fill="{accent}"/>"#,
     );
-    let primary_title = escape_xml(&format!("主因：{}", report.primary.label));
+    let primary_title = if en {
+        escape_xml(&truncate_visual(
+            &format!("Primary: {}", report.primary.label),
+            50.0,
+        ))
+    } else {
+        escape_xml(&format!("主因：{}", report.primary.label))
+    };
     let _ = writeln!(
         out,
         r#"  <text x="{tx:.1}" y="{cur_y:.1}" class="title" font-size="20">{primary_title}</text>"#,
     );
 
     let mut right_x = OUTER_PAD + INNER_WIDTH - CARD_PAD_X;
-    let (conf_text, conf_bg, conf_color) = confidence_badge(report.primary.confidence);
+    let (conf_text, conf_bg, conf_color) =
+        confidence_badge(report.primary.confidence, report.locale);
     right_x = draw_right_pill(out, right_x, y + 18.0, conf_text, conf_bg, conf_color, 12.0);
     let _ = draw_right_pill(
         out,
@@ -446,8 +481,12 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
 
     if let Some(sec) = &report.secondary {
         cur_y += 28.0;
-        let (sec_conf_text, _, _) = confidence_badge(sec.confidence);
-        let sec_line = escape_xml(&format!("次因：{}（{sec_conf_text}）", sec.label));
+        let (sec_conf_text, _, _) = confidence_badge(sec.confidence, report.locale);
+        let sec_line = if en {
+            escape_xml(&format!("Secondary: {} ({sec_conf_text})", sec.label))
+        } else {
+            escape_xml(&format!("次因：{}（{sec_conf_text}）", sec.label))
+        };
         let _ = writeln!(
             out,
             r##"  <text x="{tx:.1}" y="{cur_y:.1}" fill="#FDE68A" font-size="14" font-weight="600">{sec_line}</text>"##,
@@ -479,6 +518,64 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
     y + card_h
 }
 
+fn build_fluency_kpis(
+    report: &DiagnosisReport,
+    avg_color: &'static str,
+    low_color: &'static str,
+    stutter_color: &'static str,
+    stutter_tag: &'static str,
+) -> [(&'static str, String, &'static str, String); 3] {
+    if report.locale.is_english() {
+        [
+            (
+                "Effective Avg FPS",
+                format!("{:.1} FPS", report.metrics.avg_fps),
+                avg_color,
+                format!(
+                    "Filtered {:.1}s menus/transitions",
+                    report.filtered_dirty_secs
+                ),
+            ),
+            (
+                "1% Low FPS",
+                format!("{:.1} FPS", report.metrics.one_percent_low_fps),
+                low_color,
+                "Slowest 1% display pacing floor".to_owned(),
+            ),
+            (
+                "Noticeable Stutters",
+                format!("{}", report.metrics.total_stutters),
+                stutter_color,
+                format!("{:.1}/min · {stutter_tag}", report.metrics.stutters_per_min),
+            ),
+        ]
+    } else {
+        [
+            (
+                "有效平均帧 (Avg FPS)",
+                format!("{:.1} FPS", report.metrics.avg_fps),
+                avg_color,
+                format!("已过滤 {:.1}s 过渡/菜单片段", report.filtered_dirty_secs),
+            ),
+            (
+                "流畅底线 (1% Low)",
+                format!("{:.1} FPS", report.metrics.one_percent_low_fps),
+                low_color,
+                "最慢 1% 帧节奏下限".to_owned(),
+            ),
+            (
+                "明显卡顿 (Display Spike)",
+                format!("{} 次", report.metrics.total_stutters),
+                stutter_color,
+                format!(
+                    "{:.1} 次/分钟 · {stutter_tag}",
+                    report.metrics.stutters_per_min
+                ),
+            ),
+        ]
+    }
+}
+
 fn render_fluency_row(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
     let gap = 16.0_f32;
     let col_w = (INNER_WIDTH - gap * 2.0) / 3.0;
@@ -500,39 +597,18 @@ fn render_fluency_row(out: &mut String, report: &DiagnosisReport, y: f32) -> f32
         "#F87171"
     };
 
+    let en = report.locale.is_english();
     let (stutter_tag, stutter_color) = if report.metrics.total_stutters == 0 {
-        ("极佳", "#34D399")
+        (if en { "None" } else { "极佳" }, "#34D399")
     } else if report.metrics.stutters_per_min < 2.0 {
-        ("轻微", "#34D399")
+        (if en { "Mild" } else { "轻微" }, "#34D399")
     } else if report.metrics.stutters_per_min < 6.0 {
-        ("偏多", "#FBBF24")
+        (if en { "Frequent" } else { "偏多" }, "#FBBF24")
     } else {
-        ("严重", "#F87171")
+        (if en { "Severe" } else { "严重" }, "#F87171")
     };
 
-    let kpis = [
-        (
-            "有效平均帧 (Avg FPS)",
-            format!("{:.1} FPS", report.metrics.avg_fps),
-            avg_color,
-            format!("已过滤 {:.1}s 过渡/菜单片段", report.filtered_dirty_secs),
-        ),
-        (
-            "流畅底线 (1% Low)",
-            format!("{:.1} FPS", report.metrics.one_percent_low_fps),
-            low_color,
-            "最慢 1% 帧节奏下限".to_owned(),
-        ),
-        (
-            "明显卡顿 (Display Spike)",
-            format!("{} 次", report.metrics.total_stutters),
-            stutter_color,
-            format!(
-                "{:.1} 次/分钟 · {stutter_tag}",
-                report.metrics.stutters_per_min
-            ),
-        ),
-    ];
+    let kpis = build_fluency_kpis(report, avg_color, low_color, stutter_color, stutter_tag);
 
     for (idx, (label, value, color, sub)) in kpis.iter().enumerate() {
         let x = OUTER_PAD + count_f32(idx) * (col_w + gap);
@@ -574,6 +650,7 @@ struct StutterRow {
 }
 
 fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
+    let en = report.locale.is_english();
     let max_count = report
         .stutter_breakdown
         .iter()
@@ -586,7 +663,7 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         .stutter_breakdown
         .iter()
         .map(|item| {
-            let (cause_name, bar_color) = stutter_cause_style(item.cause);
+            let (cause_name, bar_color) = stutter_cause_style(item.cause, report.locale);
             let detail_lines = wrap_text(&item.detail, 96.0);
             let row_h = 28.0 + count_f32(detail_lines.len()) * 19.0 + 10.0;
             #[allow(clippy::cast_precision_loss)]
@@ -616,14 +693,26 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         out,
         r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
     );
+    let heading = if en {
+        "Stutter Breakdown"
+    } else {
+        "卡顿元凶拆解"
+    };
     let _ = writeln!(
         out,
-        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="16">卡顿元凶拆解</text>"#,
+        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="16">{heading}</text>"#,
     );
-    let sub = escape_xml(&format!(
-        "共 {} 次明显卡顿（按因果吸收链归因）",
-        report.metrics.total_stutters
-    ));
+    let sub = escape_xml(&if en {
+        format!(
+            "{} noticeable stutters (causal absorption)",
+            report.metrics.total_stutters
+        )
+    } else {
+        format!(
+            "共 {} 次明显卡顿（按因果吸收链归因）",
+            report.metrics.total_stutters
+        )
+    });
     let _ = writeln!(
         out,
         r#"  <text x="{xr:.1}" y="{title_y:.1}" class="muted" font-size="12" text-anchor="end">{sub}</text>"#,
@@ -632,9 +721,14 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
     let mut cur_y = y + 54.0;
     if rows.is_empty() {
         let empty_y = cur_y + 20.0;
+        let empty_msg = if en {
+            "Smooth effective gameplay — no noticeable stutters observed."
+        } else {
+            "有效游玩段流畅平稳，未观测到明显卡顿。"
+        };
         let _ = writeln!(
             out,
-            r##"  <text x="{x0:.1}" y="{empty_y:.1}" fill="#34D399" font-size="14">有效游玩段流畅平稳，未观测到明显卡顿。</text>"##,
+            r##"  <text x="{x0:.1}" y="{empty_y:.1}" fill="#34D399" font-size="14">{empty_msg}</text>"##,
         );
     } else {
         for row in &rows {
@@ -737,21 +831,37 @@ fn render_actions_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         out,
         r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
     );
+    let en = report.locale.is_english();
+    let heading = if en {
+        "Recommended Actions"
+    } else {
+        "优先行动清单"
+    };
+    let sub = if en {
+        "Free quick wins first — hardware upgrades last"
+    } else {
+        "先免费调优与排查，最后再考虑升级硬件"
+    };
     let _ = writeln!(
         out,
-        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="16">优先行动清单</text>"#,
+        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="16">{heading}</text>"#,
     );
     let _ = writeln!(
         out,
-        r#"  <text x="{xr:.1}" y="{title_y:.1}" class="muted" font-size="12" text-anchor="end">先免费调优与排查，最后再考虑升级硬件</text>"#,
+        r#"  <text x="{xr:.1}" y="{title_y:.1}" class="muted" font-size="12" text-anchor="end">{sub}</text>"#,
     );
 
     let mut cur_y = y + 54.0;
     if rows.is_empty() {
         let empty_y = cur_y + 18.0;
+        let empty_msg = if en {
+            "No extra action required — your current setup is running smoothly."
+        } else {
+            "当前无需额外操作，保持现有配置即可。"
+        };
         let _ = writeln!(
             out,
-            r#"  <text x="{x0:.1}" y="{empty_y:.1}" class="muted" font-size="13.5">当前无需额外操作，保持现有配置即可。</text>"#,
+            r#"  <text x="{x0:.1}" y="{empty_y:.1}" class="muted" font-size="13.5">{empty_msg}</text>"#,
         );
     } else {
         for row in &rows {
@@ -803,26 +913,35 @@ fn draw_action_row(out: &mut String, x0: f32, cur_y: f32, row: &ActionRow) {
     }
 }
 
-fn render_pro_metrics_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
+fn build_pro_metric_tiles(report: &DiagnosisReport, na: &str) -> [(&'static str, String); 6] {
+    let en = report.locale.is_english();
     let pro = &report.pro_metrics;
 
-    let gpu_busy = fmt_metric(pro.gpu_bound_ratio_pct, |v| format!("{v:.0}%"));
+    let gpu_busy = fmt_metric(pro.gpu_bound_ratio_pct, na, |v| format!("{v:.0}%"));
     let gpu_freq = match (
         pro.gpu_effective_freq_mhz,
         pro.gpu_freq_ratio_to_nominal_pct,
     ) {
         (MetricValue::Available(mhz), MetricValue::Available(pct)) => {
-            format!("{mhz:.0} MHz ({pct:.0}% 标称)")
+            if en {
+                format!("{mhz:.0} MHz ({pct:.0}% nom.)")
+            } else {
+                format!("{mhz:.0} MHz ({pct:.0}% 标称)")
+            }
         }
         (MetricValue::Available(mhz), MetricValue::Unavailable) => format!("{mhz:.0} MHz"),
-        _ => "未提供".to_owned(),
+        _ => na.to_owned(),
     };
     let gpu_temp = match (pro.gpu_temp_c, pro.gpu_temp_limited_pct) {
         (MetricValue::Available(c), MetricValue::Available(lim)) => {
-            format!("{c:.0}°C（撞墙 {lim:.0}%）")
+            if en {
+                format!("{c:.0}°C ({lim:.0}% throttled)")
+            } else {
+                format!("{c:.0}°C（撞墙 {lim:.0}%）")
+            }
         }
         (MetricValue::Available(c), MetricValue::Unavailable) => format!("{c:.0}°C"),
-        _ => "未提供".to_owned(),
+        _ => na.to_owned(),
     };
     let vram_ded = match (pro.vram_dedicated_gb, pro.vram_total_gb) {
         (MetricValue::Available(used), MetricValue::Available(tot)) => {
@@ -831,36 +950,66 @@ fn render_pro_metrics_card(out: &mut String, report: &DiagnosisReport, y: f32) -
         (MetricValue::Available(used), MetricValue::Unavailable) => {
             format!("{:.0} MiB", used * 1024.0)
         }
-        _ => "未提供".to_owned(),
+        _ => na.to_owned(),
     };
-    let vram_shared = fmt_metric(pro.vram_shared_peak_delta_gb, |gb| {
+    let vram_shared = fmt_metric(pro.vram_shared_peak_delta_gb, na, |gb| {
         format!("+{:.0} MiB", gb * 1024.0)
     });
-    let session_span = format!(
-        "{} 有效 / 过滤 {:.1}s",
-        format_duration(report.effective_duration_secs),
-        report.filtered_dirty_secs
-    );
+    let session_span = if en {
+        format!(
+            "{} valid / {:.1}s filtered",
+            format_duration(report.effective_duration_secs),
+            report.filtered_dirty_secs
+        )
+    } else {
+        format!(
+            "{} 有效 / 过滤 {:.1}s",
+            format_duration(report.effective_duration_secs),
+            report.filtered_dirty_secs
+        )
+    };
 
-    let tiles = [
-        ("显卡干活比例 (GPU Busy)", gpu_busy),
-        ("显卡有效频率", gpu_freq),
-        ("显卡核心温度", gpu_temp),
-        ("专用显存峰值 / 总量", vram_ded),
-        ("共享显存跃升 (WDDM)", vram_shared),
-        ("采样有效片段", session_span),
-    ];
+    if en {
+        [
+            ("GPU Busy Ratio", gpu_busy),
+            ("Effective GPU Clock", gpu_freq),
+            ("GPU Core Temperature", gpu_temp),
+            ("Peak / Total Dedicated VRAM", vram_ded),
+            ("Shared VRAM Surge (WDDM)", vram_shared),
+            ("Effective Sample Window", session_span),
+        ]
+    } else {
+        [
+            ("显卡干活比例 (GPU Busy)", gpu_busy),
+            ("显卡有效频率", gpu_freq),
+            ("显卡核心温度", gpu_temp),
+            ("专用显存峰值 / 总量", vram_ded),
+            ("共享显存跃升 (WDDM)", vram_shared),
+            ("采样有效片段", session_span),
+        ]
+    }
+}
+
+fn render_pro_metrics_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
+    let en = report.locale.is_english();
+    let na = if en { "N/A" } else { "未提供" };
+    let tiles = build_pro_metric_tiles(report, na);
 
     let card_h = 186.0_f32;
     let x0 = OUTER_PAD + CARD_PAD_X;
     let title_y = y + 30.0;
+    let heading = if en {
+        "Hardware Telemetry Summary (For Enthusiasts &amp; Support)"
+    } else {
+        "专业硬件指标摘要（供论坛/大佬复核）"
+    };
     let _ = writeln!(
         out,
         r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
     );
     let _ = writeln!(
         out,
-        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="15">专业硬件指标摘要（供论坛/大佬复核）</text>"#,
+        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="15">{heading}</text>"#,
     );
 
     let grid_w = INNER_WIDTH - CARD_PAD_X * 2.0;
@@ -878,11 +1027,7 @@ fn render_pro_metrics_card(out: &mut String, report: &DiagnosisReport, y: f32) -
         let vy = ty + 43.0;
         let escaped_label = escape_xml(label);
         let escaped_val = escape_xml(val);
-        let val_fill = if val == "未提供" {
-            "#64748B"
-        } else {
-            "#F1F5F9"
-        };
+        let val_fill = if val == na { "#64748B" } else { "#F1F5F9" };
 
         let _ = writeln!(
             out,
@@ -948,10 +1093,10 @@ fn truncate_visual(text: &str, max_units: f32) -> String {
     out
 }
 
-fn fmt_metric<F: FnOnce(f64) -> String>(metric: MetricValue<f64>, f: F) -> String {
+fn fmt_metric<F: FnOnce(f64) -> String>(metric: MetricValue<f64>, na_label: &str, f: F) -> String {
     match metric {
         MetricValue::Available(v) if v.is_finite() => f(v),
-        _ => "未提供".to_owned(),
+        _ => na_label.to_owned(),
     }
 }
 
@@ -969,31 +1114,123 @@ fn format_duration(secs: f64) -> String {
 
 const fn severity_palette(
     severity: SeverityLight,
+    locale: ReportLocale,
 ) -> (&'static str, &'static str, &'static str, &'static str) {
+    let en = locale.is_english();
     match severity {
-        SeverityLight::Red => ("#EF4444", "#23141B", "#5B212A", "明显瓶颈"),
-        SeverityLight::Yellow => ("#F59E0B", "#241D12", "#59441A", "中度瓶颈"),
-        SeverityLight::Green => ("#10B981", "#0F241F", "#1E4D3E", "运行平稳"),
-        SeverityLight::GrayUncertain => ("#94A3B8", "#172033", "#334155", "证据不足"),
+        SeverityLight::Red => (
+            "#EF4444",
+            "#23141B",
+            "#5B212A",
+            if en { "Bottleneck" } else { "明显瓶颈" },
+        ),
+        SeverityLight::Yellow => (
+            "#F59E0B",
+            "#241D12",
+            "#59441A",
+            if en { "Moderate" } else { "中度瓶颈" },
+        ),
+        SeverityLight::Green => (
+            "#10B981",
+            "#0F241F",
+            "#1E4D3E",
+            if en { "Smooth" } else { "运行平稳" },
+        ),
+        SeverityLight::GrayUncertain => (
+            "#94A3B8",
+            "#172033",
+            "#334155",
+            if en { "Uncertain" } else { "证据不足" },
+        ),
     }
 }
 
-const fn confidence_badge(confidence: Confidence) -> (&'static str, &'static str, &'static str) {
+const fn confidence_badge(
+    confidence: Confidence,
+    locale: ReportLocale,
+) -> (&'static str, &'static str, &'static str) {
+    let en = locale.is_english();
     match confidence {
-        Confidence::High => ("高置信度", "#064E3B", "#6EE7B7"),
-        Confidence::Medium => ("中置信度", "#78350F", "#FDE68A"),
-        Confidence::Low => ("低置信度", "#334155", "#CBD5E1"),
+        Confidence::High => (
+            if en {
+                "High Confidence"
+            } else {
+                "高置信度"
+            },
+            "#064E3B",
+            "#6EE7B7",
+        ),
+        Confidence::Medium => (
+            if en {
+                "Medium Confidence"
+            } else {
+                "中置信度"
+            },
+            "#78350F",
+            "#FDE68A",
+        ),
+        Confidence::Low => (
+            if en { "Low Confidence" } else { "低置信度" },
+            "#334155",
+            "#CBD5E1",
+        ),
     }
 }
 
-const fn stutter_cause_style(cause: StutterCause) -> (&'static str, &'static str) {
+const fn stutter_cause_style(
+    cause: StutterCause,
+    locale: ReportLocale,
+) -> (&'static str, &'static str) {
+    let en = locale.is_english();
     match cause {
-        StutterCause::VramSpill => ("显存溢出换页", "#EF4444"),
-        StutterCause::RamPaging => ("系统内存换页", "#F97316"),
-        StutterCause::DiskReadLatency => ("硬盘读取延迟", "#EAB308"),
-        StutterCause::BackgroundProcess => ("后台进程抢占", "#A855F7"),
-        StutterCause::CpuSpikeOrShaderCompile => ("CPU 尖峰 / 着色器编译", "#38BDF8"),
-        StutterCause::NoHardwareAnomaly => ("未见硬件异常", "#64748B"),
+        StutterCause::VramSpill => (
+            if en {
+                "VRAM Spill Paging"
+            } else {
+                "显存溢出换页"
+            },
+            "#EF4444",
+        ),
+        StutterCause::RamPaging => (
+            if en {
+                "System RAM Paging"
+            } else {
+                "系统内存换页"
+            },
+            "#F97316",
+        ),
+        StutterCause::DiskReadLatency => (
+            if en {
+                "Disk Read Latency"
+            } else {
+                "硬盘读取延迟"
+            },
+            "#EAB308",
+        ),
+        StutterCause::BackgroundProcess => (
+            if en {
+                "Background Contention"
+            } else {
+                "后台进程抢占"
+            },
+            "#A855F7",
+        ),
+        StutterCause::CpuSpikeOrShaderCompile => (
+            if en {
+                "CPU Spike / Shader Compile"
+            } else {
+                "CPU 尖峰 / 着色器编译"
+            },
+            "#38BDF8",
+        ),
+        StutterCause::NoHardwareAnomaly => (
+            if en {
+                "No Hardware Anomaly"
+            } else {
+                "未见硬件异常"
+            },
+            "#64748B",
+        ),
     }
 }
 
@@ -1017,6 +1254,7 @@ mod tests {
     fn sample_report(severity: SeverityLight) -> DiagnosisReport {
         DiagnosisReport {
             schema_version: SCHEMA_VERSION,
+            locale: whylag_schema::ReportLocale::ZhCn,
             game_name: "Test <Game> & Demo".to_owned(),
             resolution: Some(Resolution {
                 width: 2560,

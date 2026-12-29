@@ -611,3 +611,61 @@ fn real_fixture_d4_ram_paging_with_qpc_aligned_kernel_etw_regression() {
             .any(|s| s.cause == StutterCause::RamPaging && s.count > 0)
     );
 }
+
+#[test]
+fn english_locale_diagnosis_produces_pure_english_report_matching_fixture_findings() {
+    use std::path::Path;
+    use whylag_engine::analyze_archive_with_locale;
+    use whylag_schema::{ReportLocale, read_archive_from_path};
+
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .join("fixtures")
+        .join("d4-ram-paging")
+        .join("2026-12-28-ue-rtx4060-16g-ram-paging-etw.whylag.jsonl.zst");
+
+    let archive = read_archive_from_path(&fixture_path).expect("fixture loads");
+    let en_report =
+        analyze_archive_with_locale(&archive, ReportLocale::EnUs).expect("english diagnosis ok");
+
+    assert_eq!(en_report.locale, ReportLocale::EnUs);
+    assert_eq!(en_report.primary.kind, BottleneckKind::RamPaging);
+    assert_eq!(en_report.primary.confidence, Confidence::High);
+    assert_eq!(
+        en_report.secondary.as_ref().map(|s| s.kind),
+        Some(BottleneckKind::GpuBound)
+    );
+    assert_ne!(en_report.actions.len(), 0);
+
+    let contains_cjk = |s: &str| s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+    assert!(!contains_cjk(&en_report.primary.label));
+    assert!(!contains_cjk(&en_report.primary.summary));
+    for ev in &en_report.primary.evidence {
+        assert!(!contains_cjk(ev), "unexpected CJK in evidence: {ev}");
+    }
+    if let Some(sec) = &en_report.secondary {
+        assert!(!contains_cjk(&sec.label));
+        assert!(!contains_cjk(&sec.summary));
+    }
+    for st in &en_report.stutter_breakdown {
+        assert!(
+            !contains_cjk(&st.detail),
+            "unexpected CJK in stutter: {}",
+            st.detail
+        );
+    }
+    for act in &en_report.actions {
+        assert!(
+            !contains_cjk(&act.badge),
+            "unexpected CJK in badge: {}",
+            act.badge
+        );
+        assert!(
+            !contains_cjk(&act.detail),
+            "unexpected CJK in action: {}",
+            act.detail
+        );
+    }
+}

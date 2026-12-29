@@ -14,19 +14,33 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use resvg::{tiny_skia, usvg};
-use whylag_schema::DiagnosisReport;
+use whylag_schema::{DiagnosisReport, ReportLocale};
 
 /// Default cross-platform font fallback stack prioritizing Windows `Microsoft YaHei UI`
 /// for crisp CJK + Latin typography without bloating the binary with embedded font files.
 pub const DEFAULT_FONT_FAMILY: &str = "Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, SimHei, Segoe UI, sans-serif";
 
-const PREFERRED_SANS_FAMILIES: [&str; 6] = [
+/// Default Latin-first font fallback stack used for English (`en-US`) diagnosis cards while
+/// retaining CJK fallbacks so localized game titles never render as missing glyphs.
+pub const DEFAULT_FONT_FAMILY_EN: &str =
+    "Segoe UI, Inter, Arial, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif";
+
+const PREFERRED_SANS_FAMILIES_ZH: [&str; 6] = [
     "Microsoft YaHei UI",
     "Microsoft YaHei",
     "PingFang SC",
     "Noto Sans CJK SC",
     "SimHei",
     "Segoe UI",
+];
+
+const PREFERRED_SANS_FAMILIES_EN: [&str; 6] = [
+    "Segoe UI",
+    "Arial",
+    "DejaVu Sans",
+    "Microsoft YaHei UI",
+    "PingFang SC",
+    "Noto Sans CJK SC",
 ];
 
 /// Configuration options controlling diagnosis card rendering.
@@ -61,6 +75,14 @@ pub struct RenderedPng {
     pub height: u32,
 }
 
+fn effective_font_family<'a>(report: &DiagnosisReport, config: &'a RenderConfig) -> &'a str {
+    if report.locale.is_english() && config.font_family == DEFAULT_FONT_FAMILY {
+        DEFAULT_FONT_FAMILY_EN
+    } else {
+        &config.font_family
+    }
+}
+
 /// Renders a sanitized [`DiagnosisReport`] to an SVG string using `config`.
 ///
 /// # Errors
@@ -70,7 +92,8 @@ pub fn render_report_to_svg(
     report: &DiagnosisReport,
     config: &RenderConfig,
 ) -> Result<String, RenderError> {
-    let (svg, _, _) = build_diagnosis_svg(report, &config.font_family)?;
+    let font_family = effective_font_family(report, config);
+    let (svg, _, _) = build_diagnosis_svg(report, font_family)?;
     Ok(svg)
 }
 
@@ -91,10 +114,11 @@ pub fn render_report_to_png(
         });
     }
 
-    let (svg, logical_w, logical_h) = build_diagnosis_svg(report, &config.font_family)?;
+    let font_family = effective_font_family(report, config);
+    let (svg, logical_w, logical_h) = build_diagnosis_svg(report, font_family)?;
     let fontdb = load_font_database(&config.extra_font_paths)?;
 
-    let primary_family = pick_primary_sans_family(&fontdb)
+    let primary_family = pick_primary_sans_family(&fontdb, report.locale)
         .unwrap_or("sans-serif")
         .to_owned();
 
@@ -182,13 +206,21 @@ fn load_font_database(
 }
 
 fn configure_generic_sans(db: &mut usvg::fontdb::Database) {
-    if let Some(family) = pick_primary_sans_family(db) {
+    if let Some(family) = pick_primary_sans_family(db, ReportLocale::ZhCn) {
         db.set_sans_serif_family(family);
     }
 }
 
-fn pick_primary_sans_family(db: &usvg::fontdb::Database) -> Option<&'static str> {
-    for candidate in PREFERRED_SANS_FAMILIES {
+fn pick_primary_sans_family(
+    db: &usvg::fontdb::Database,
+    locale: ReportLocale,
+) -> Option<&'static str> {
+    let candidates = if locale.is_english() {
+        PREFERRED_SANS_FAMILIES_EN
+    } else {
+        PREFERRED_SANS_FAMILIES_ZH
+    };
+    for candidate in candidates {
         let query = usvg::fontdb::Query {
             families: &[usvg::fontdb::Family::Name(candidate)],
             ..usvg::fontdb::Query::default()
