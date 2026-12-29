@@ -15,9 +15,30 @@
 
 ### 首次使用常见提示
 
-- **Windows SmartScreen 提示**：本项目尚未购买商业代码签名证书，首次运行可能弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可（也可对照发布页的 `SHA256SUMS.txt` 校验文件完整性）。
+- **Windows SmartScreen 提示**：本项目尚未购买商业代码签名证书，首次运行可能弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以通过 `SHA256SUMS.txt` 或 GitHub 构建出处证明独立验真，详见 [安全承诺与验真指南（SECURITY.md）](SECURITY.md)。
 - **部分反作弊 / 提权全屏游戏按 `F9` 无响应**：Windows 安全机制（UIPI）会拦截普通权限进程向管理员权限游戏窗口投递热键。请在首页或设置页点击 **以管理员身份重启** 后再待命录制。
 - **隐私与只读承诺**：100% 本地离线运行，无任何联网上报或埋点；严格只读，不注入游戏进程、不修改游戏配置、不写入任何超频/调压/风扇设置；导出的 PNG 长图与回放包强制剥离用户名与个人路径。
+
+## 贡献真实样本与反馈误诊
+
+WhyLag 的诊断准确率依赖覆盖多品牌显卡、不同内存容量、帧生成（DLSS 3 / FSR 3）与真实卡顿场景的开源样本库。即使不会写代码，你也可以通过导出一份脱敏回放包（`.whylag.jsonl.zst` 或 `failed-captures/` 下的失败包）帮助项目校准规则：
+
+- **提交样本 / 反馈误诊**：前往 GitHub Issues 选择 **「贡献脱敏回放样本 / 反馈误诊」** 模板，按指引上传压缩为 `.zip` 的脱敏回放包；
+- **参与样本库或代码 PR**：详见 [贡献指南（CONTRIBUTING.md）](CONTRIBUTING.md) 与 [样本集契约（fixtures/README.md）](fixtures/README.md)，新样本入库后会自动由 `fixtures_regression` 纳入 Linux + Windows CI 全量回归保护。
+
+## 安全校验与可信分发
+
+官方安装包与便携版均由公开的 [.github/workflows/release.yml](.github/workflows/release.yml) 流水线在 GitHub Actions 中构建（内置 Intel PresentMon SDK v2 官方 MSI 强校验 SHA-256），支持通过以下两种方式独立核验：
+
+```powershell
+# 1. 核对发布页同批次 SHA256SUMS.txt
+Get-FileHash .\WhyLag-v0.1.0-windows-x64-portable.zip -Algorithm SHA256
+
+# 2. 使用 GitHub CLI 验证 SLSA 构建出处证明（Build Provenance）
+gh attestation verify .\WhyLag-v0.1.0-windows-x64-portable.zip --repo Toh-ku/WhyLag
+```
+
+完整安全边界、权限说明与漏洞披露渠道见 [SECURITY.md](SECURITY.md)。
 
 ## 协议说明
 
