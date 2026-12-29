@@ -568,6 +568,7 @@ mod win_impl {
     use std::collections::{HashMap, HashSet};
     use std::ffi::CString;
     use std::io::{BufRead, BufReader};
+    use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex};
     use std::thread;
@@ -587,6 +588,10 @@ mod win_impl {
         PmQueryElement, PmSessionHandle, PmStat, PmStatus, PmUnit, PmVersion, PresentMonApi,
         read_introspection_string,
     };
+
+    /// Win32 `CREATE_NO_WINDOW` flag so GUI hosts (`whylag-desktop`) spawning console-subsystem
+    /// `PresentMonService.exe` never pop up a black terminal window or steal fullscreen game focus.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     const FRAME_QUERY_METRICS: [PmMetric; 11] = [
         PmMetric::PROCESS_ID,
@@ -656,7 +661,8 @@ mod win_impl {
                 .arg("--disable-colorized-stdio-log")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::piped());
+                .stderr(Stdio::piped())
+                .creation_flags(CREATE_NO_WINDOW);
 
             if config.enable_mock_telemetry {
                 cmd.arg("--enable-mock-telemetry");
