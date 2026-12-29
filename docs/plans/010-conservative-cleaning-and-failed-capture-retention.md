@@ -112,10 +112,10 @@ npm --prefix apps/whylag-desktop run build
 
 ## 完成标准（Done criteria）
 
-- [ ] 仓库静态检查（`fmt` / `check` / `clippy -D warnings` / `test`）与前端 `npm run build` 均实际运行并通过
-- [ ] 已同步更新 `docs/spec/design_spec.md`、`docs/spec/open-questions.md`、`docs/adr/README.md`
-- [ ] 已在 `docs/plans/README.md` 将 Plan 010 状态更新为 `DONE`
-- [ ] 按职责拆分为原子提交
+- [x] 仓库静态检查（`fmt` / `check` / `clippy -D warnings` / `test`）与前端 `npm run build` 均实际运行并通过
+- [x] 已同步更新 `docs/spec/design_spec.md`、`docs/spec/open-questions.md`、`docs/adr/README.md`
+- [x] 已在 `docs/plans/README.md` 将 Plan 010 状态更新为 `DONE`
+- [x] 按职责拆分为原子提交
 
 ## STOP 条件
 
@@ -125,4 +125,4 @@ npm --prefix apps/whylag-desktop run build
 
 ## 维护备注（Maintenance notes）
 
-- 执行完成后在此补充实际验证结果与后续观察项。
+- 2026-12-29：全量执行完成，`whylag-engine`、`whylag-desktop`（Rust + TypeScript/Vite）与全 Workspace 测试及 `fixtures/` 回归全部零警告通过；后续如在真机窗口化游戏中通过 `failed-captures/` 捕获到高频 `PresentModeChanged` 抖动样本，再于 `Q04` 评估是否引入模式切换去抖策略。

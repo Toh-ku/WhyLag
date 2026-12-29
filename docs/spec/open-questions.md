@@ -52,7 +52,8 @@
 - **当前假设**：[design_spec.md](./design_spec.md) 中暂定的阈值（如 `GPU_Bound_Ratio >= 0.85 / <= 0.65`、专用显存 `> 92%` 且 `Shared Usage > 512MB`、卡顿 `max(33.3ms, 2.5 × RollingMedian_1s)`、静态菜单过滤 `> 3s`）为初步经验值。
 - **首批真机样本校准发现（2026-12-28，2 份 16 GB Win11 真机样本）**：
   1. **16 GB Windows 11 机器的内存换页门槛（已初步校准 `0.90 -> 0.85`）**：连续两份 30s 真机样本均实测内存在 **86.9%~89.8%** 时 Windows 已发生剧烈硬分页（`\Memory\Page Reads/sec` 中位 `1752~6570/s`、峰值 `14088/s`，内核 ETW 实测游戏进程 30s 内触发 `19,949` 次硬分页错误，单次 213.9ms 卡顿窗口内高达 `1,205` 次硬分页）；已将 `EngineThresholds::ram_used_ratio_min` 从 `0.90` 校准为 `0.85` 并保持 `Page Reads/sec` / `HardFault` 双信号互证，既不误伤高占用零换页的正常缓存，也能准确覆盖 Win11 16 GB 真实换页区；
-  2. **NVIDIA 消费级显卡的 PresentMon 传感器子集**：RTX 4060 Laptop 上 PresentMon v2.6.1 未导出 `GPUTemperatureLimited`、`GPUPowerLimited`、`GPUSustainedPowerLimit`（全部降级为 `Unavailable`），导致满血运行的 `GpuBound`（2595 MHz / 104~116 W）诚实降级为 `Medium` 置信度；待收集多卡样本后评估是否保留保守降级或引入基于频率/功耗分布的辅助校验。
+  2. **NVIDIA 消费级显卡的 PresentMon 传感器子集**：RTX 4060 Laptop 上 PresentMon v2.6.1 未导出 `GPUTemperatureLimited`、`GPUPowerLimited`、`GPUSustainedPowerLimit`（全部降级为 `Unavailable`），导致满血运行的 `GpuBound`（2595 MHz / 104~116 W）诚实降级为 `Medium` 置信度；待收集多卡样本后评估是否保留保守降级或引入基于频率/功耗分布的辅助校验；
+  3. **轻量游戏静态菜单过滤过度误杀（2026-12-29，已通过 [ADR-0004](../adr/0004-conservative-cleaning-and-failed-capture-retention.md) 修正）**：原实现单独以 `msGPUBusy <= 2.0 ms` 判静态导致轻量游戏有效时长被清零为 `0.0s`，已收紧为保守过滤（仅断流空桶或 `<= 10 FPS` 且 GPU 低负载），并补齐 `CleaningBreakdown` 与桌面端 `failed-captures/` 保留契约；后续仍需结合真实窗口化游戏样本观察 `PresentModeChanged` ±1s 窗口是否存在高频抖动误伤。
 - **待验证点**：上述阈值在老显卡、高刷 240Hz 电竞游戏、30~40fps 重负载 3A 游戏与笔记本 PL2->PL1 场景下是否存在误报或漏报。
 - **关闭条件**：在 M1~M2 收集 15~20 份 `fixtures/` 标注样本并完成全量回归校准。
 
