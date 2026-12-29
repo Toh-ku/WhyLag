@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -132,6 +134,14 @@ jobs:
           name: whylag-windows-x64-msvc
           path: dist-release/*
           if-no-files-found: error
+      - name: Generate SLSA build provenance attestations
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist-release/*.exe
+            dist-release/*.msi
+            dist-release/*.zip
+            dist-release/SHA256SUMS.txt
       - name: Create Draft GitHub Release
         if: github.ref_type == 'tag'
         env:
@@ -151,10 +161,14 @@ jobs:
           - **免安装便携版**：下载 `WhyLag-__TAG__-windows-x64-portable.zip` 解压后直接双击 `whylag-desktop.exe`（同包附带 `whylag-cli.exe`）；
           - 安装包与便携版均已内置官方 **Intel PresentMon SDK v2 (__PM_VER__)**（MIT 协议），无需额外下载依赖。
 
-          ### 首次使用注意事项
-          1. **Windows SmartScreen 提示**：本版本尚未购买商业代码签名证书，首次运行可能弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可（也可对照 `SHA256SUMS.txt` 校验文件完整性）。
-          2. **反作弊 / 提权全屏游戏快捷键**：若游戏以管理员权限运行导致游戏内按 `F9` 无响应，请在首页或设置页点击 **以管理员身份重启** 后再待命录制。
-          3. **隐私与协议**：工具 100% 本地运行、无联网遥测，导出的高清长图与 `.whylag.jsonl.zst` 回放包均强制脱敏；本项目采用 **MIT + NO CLAUDE License（`MITNC-1.0`）**，第三方组件版权见包内 `THIRD_PARTY_NOTICES.md`。
+          ### 首次使用与安全校验
+          1. **Windows SmartScreen 提示**：本版本尚未购买商业代码签名证书，首次运行可能弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。
+          2. **独立验真（SHA-256 与构建出处证明）**：本版本已由 GitHub Actions 公开流水线自动签发 SLSA Build Provenance，可对照 `SHA256SUMS.txt` 核对哈希，或运行 `gh attestation verify <文件名> --repo Toh-ku/WhyLag` 验证二进制确由本仓库源码构建（详见仓库 `SECURITY.md`）。
+          3. **反作弊 / 提权全屏游戏快捷键**：若游戏以管理员权限运行导致游戏内按 `F9` 无响应，请在首页或设置页点击 **以管理员身份重启** 后再待命录制。
+          4. **隐私与协议**：工具 100% 本地运行、无联网遥测，导出的高清长图与 `.whylag.jsonl.zst` 回放包均强制脱敏；本项目采用 **MIT + NO CLAUDE License（`MITNC-1.0`）**，第三方组件版权见包内 `THIRD_PARTY_NOTICES.md`。
+
+          ### 帮助校准诊断引擎（欢迎提交脱敏样本）
+          如果你遇到疑似误诊、有效时长不足或希望贡献不同显卡/帧生成（DLSS 3 / FSR 3）真实样本，请导出脱敏 `.whylag.jsonl.zst`（或从数据目录 `failed-captures/` 提取），右键压缩为 `.zip` 后通过 [样本提交模板](https://github.com/Toh-ku/WhyLag/issues/new?template=sample-submission.yml) 提交给我们！
           '@
           $notes = $template.Replace('__TAG__', $tag).Replace('__PM_VER__', $env:PRESENTMON_VERSION)
           [System.IO.File]::WriteAllText($notesPath, $notes, [System.Text.UTF8Encoding]::new($false))
