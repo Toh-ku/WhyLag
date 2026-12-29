@@ -1,0 +1,82 @@
+name: 贡献脱敏回放样本 / 反馈误诊
+description: 上传 WhyLag 导出的脱敏回放包（.whylag.jsonl.zst），帮助校准诊断引擎与扩充真实硬件样本库
+title: "[Sample] <硬件/场景简述，例如：RTX 4070 + DLSS 3 帧生成误判 GPU 瓶颈>"
+labels: ["sample-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你帮助校准 **WhyLag（为啥卡）**！单台开发机无法覆盖全部显卡、驱动与游戏组合，每一份真实脱敏样本都会直接进入自动化回归测试集，让后续版本更准确。
+
+        **如何获取并上传回放包：**
+        1. **已生成报告**：在桌面端报告页底部点击 **导出脱敏回放包**，得到 `.whylag.jsonl.zst` 文件；
+        2. **录制提示有效时长不足 / 分析失败**：在提示条点击 **打开数据目录**，在 `failed-captures/` 文件夹中找到最新保留的 `.whylag.jsonl.zst` 文件；
+        3. **上传小贴士**：GitHub 网页默认不支持直接拖拽 `.zst` 后缀，请将 `.whylag.jsonl.zst` 文件右键**压缩为 `.zip`** 后直接拖进下方描述框（若同时附上导出的高清 PNG 长图会更有帮助）。
+
+  - type: dropdown
+    id: feedback_type
+    attributes:
+      label: 提交类型
+      options:
+        - 补充新硬件 / 新场景样本（诊断结论基本准确，愿意贡献进样本库）
+        - 疑似误诊（结论与实际体感或其他监控工具明显不符）
+        - 置信度偏低 / 诚实降级（硬件明显瓶颈但引擎未能高置信度识别）
+        - 采集成功但分析失败（有效时长不足 / 脏片段清洗疑似误杀，附 failed-captures 包）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scenario_category
+    attributes:
+      label: 样本所属场景（按你的判断选择最接近的一项）
+      options:
+        - d0-igpu-fallback（双显卡本误跑核显）
+        - d1-fps-cap（锁帧 / 垂直同步 / G-Sync + Reflex）
+        - d2-thermal（撞温度墙降频 / 笔记本 PL2->PL1 功耗墙反例）
+        - d3-vram-spill（独显爆显存 / UMA 核显反例）
+        - d4-ram-paging（物理内存不足与硬分页换页）
+        - d5-gpu-bound（纯显卡算力瓶颈）
+        - d6-cpu-bound（CPU / 内存子系统瓶颈，或 GPU 降频防误诊）
+        - frame-gen（开启 DLSS 3 / FSR 3 / XeSS / Lossless Scaling 帧生成）
+        - stutter-cases（着色器编译 / 硬盘加载 / 后台进程抢占 / 无明显硬件异常卡顿）
+        - 不确定 / 请维护者帮看
+    validations:
+      required: true
+
+  - type: input
+    id: whylag_version
+    attributes:
+      label: WhyLag 版本与系统环境
+      placeholder: "例如：v0.1.0-beta.1 / Windows 11 24H2 / RTX 4070 Laptop 8G / 16G RAM"
+    validations:
+      required: true
+
+  - type: input
+    id: game_and_settings
+    attributes:
+      label: 游戏与关键画质状态
+      placeholder: "例如：赛博朋克 2077 / 2560x1440 / 全屏无边框 / 开启 DLSS 3 帧生成 / 未锁帧"
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnosis_vs_expectation
+    attributes:
+      label: WhyLag 给出的结论 vs 你的实际体感 / 预期
+      description: 简述你在录制时的真实画面表现，以及你认为哪里准确或不准确。可在此处直接拖入压缩后的 `.zip` 回放包和导出的 PNG 诊断长图。
+      placeholder: |
+        - WhyLag 报告结论：...
+        - 实际体感 / 其他工具观察：...
+        - 附件（将 .whylag.jsonl.zst 打包为 .zip 拖到这里）：
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy_and_license
+    attributes:
+      label: 隐私与开源样本库确认
+      options:
+        - label: 我确认上传的回放包来自 WhyLag 导出或 `failed-captures/`（已自动剥离 Windows 用户名与个人绝对路径），且我未在截图或正文中暴露敏感个人信息。
+          required: true
+        - label: 我同意维护者在进一步匿名化后台进程名后，将该脱敏样本纳入 `fixtures/` 开源回归测试集（遵循仓库协议）。
+          required: false

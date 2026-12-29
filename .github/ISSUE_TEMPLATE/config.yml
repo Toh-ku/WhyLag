@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 贡献指南与脱敏样本说明（CONTRIBUTING）
+    url: https://github.com/Toh-ku/WhyLag/blob/main/CONTRIBUTING.md
+    about: 查看如何导出脱敏回放包、参与样本库建设或提交规则与代码 PR。
+  - name: 安全承诺、安装包校验与漏洞披露（SECURITY）
+    url: https://github.com/Toh-ku/WhyLag/blob/main/SECURITY.md
+    about: 核对 SHA-256 与构建出处证明，或查看隐私与安全问题披露方式。

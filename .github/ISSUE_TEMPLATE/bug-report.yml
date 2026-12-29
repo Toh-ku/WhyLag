@@ -1,0 +1,55 @@
+name: 问题反馈 / 采集异常（Bug Report）
+description: 反馈桌面端崩溃、热键无响应、PresentMon 启动失败、PNG 渲染错位等程序问题
+title: "[Bug] <简短描述问题>"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        如果你遇到的是**诊断结论不准或分析提示有效时长不足**，请优先使用「贡献脱敏回放样本 / 反馈误诊」模板并附上回放包，这能帮我们最快离线复现。
+
+  - type: input
+    id: version
+    attributes:
+      label: WhyLag 版本与获取方式
+      placeholder: "例如：v0.1.0-beta.1 安装版（NSIS）/ 便携版（ZIP）/ 源码编译"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Windows 版本与硬件配置
+      placeholder: "例如：Windows 11 23H2 / i5-13600KF / RX 7800 XT / 32G RAM"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: privilege_mode
+    attributes:
+      label: 运行权限与目标游戏类型
+      options:
+        - 普通权限运行，普通游戏
+        - 普通权限运行，带反作弊或提权运行的游戏
+        - 已点击“以管理员身份重启”运行
+        - 仅离线分析 / 未涉及实时录制
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤与现象
+      description: 请尽量写清点击顺序、使用的快捷键以及界面给出的完整中文提示。
+      placeholder: |
+        1. 启动 WhyLag，点击...
+        2. 切入游戏按 F9...
+        3. 实际出现现象 / 报错文本：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra_context
+    attributes:
+      label: 补充信息（可选）
+      description: 如有报错截图、`whylag-cli probe` 输出或压缩为 `.zip` 的 `failed-captures/` 回放包，可附在此处（请注意遮挡用户名或个人路径）。
