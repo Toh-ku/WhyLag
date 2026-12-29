@@ -1,6 +1,6 @@
 # ADR-0004: 脏片段保守清洗原则与失败录制回放包保留契约
 
-- **状态**：Proposed
+- **状态**：Accepted
 - **日期**：2026-12-29
 - **关联模块**：`crates/whylag-engine`、`apps/whylag-desktop`、`crates/whylag-cli`
 

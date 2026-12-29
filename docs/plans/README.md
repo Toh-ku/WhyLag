@@ -42,3 +42,4 @@
 | [007](007-native-png-diagnosis-card-renderer.md) | `whylag-render` 后端原生 PNG 诊断长图渲染与 `whylag-cli render` | M2 | M | Plan 002 / Plan 003 | `DONE` |
 | [008](008-desktop-shell-offline-workbench-and-png-export.md) | `apps/whylag-desktop` Tauri v2 桌面端骨架、3 视图离线诊断工作台与高清 PNG 导出 | M3 | L | Plan 003 / Plan 006 / Plan 007 | `DONE` |
 | [009](009-desktop-live-recording-hotkey-tray-and-release-ci.md) | 桌面端实时热键录制（`RegisterHotKey`）、系统托盘驻留、3 秒守卫与 `windows-msvc` Release CI | M3 | L | Plan 005 / Plan 006 / Plan 008 | `DONE` |
+| [010](010-conservative-cleaning-and-failed-capture-retention.md) | `whylag-engine` 保守脏片段清洗、结构化清洗归因与桌面端失败录制回放包保留 | M2 / M3 | M | Plan 003 / Plan 009 / ADR-0004 | `IN PROGRESS` |
