@@ -8,6 +8,8 @@ license-file.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 whylag-schema.workspace = true
 whylag-engine.workspace = true
 whylag-render.workspace = true

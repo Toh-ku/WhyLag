@@ -47,6 +47,7 @@
    ```
 3. 运行自动样本回归测试确认脱敏合法且断言通过：
    ```powershell
+   cargo run -p whylag-cli -- verify-fixtures --dir fixtures
    cargo test -p whylag-engine --test fixtures_regression
    ```
 

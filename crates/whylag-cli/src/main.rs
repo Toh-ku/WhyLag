@@ -1,5 +1,7 @@
 //! CLI entrypoint for `WhyLag` (hardware probe, live `PresentMon` recording, and offline diagnosis).
 
+mod fixtures;
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,6 +35,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "record" => run_record(&args[1..]),
         "analyze" => run_analyze(&args[1..]),
         "render" => run_render(&args[1..]),
+        "verify-fixtures" => fixtures::run_verify_fixtures(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -55,6 +58,7 @@ fn print_usage() {
     println!(
         "  whylag-cli render <ARCHIVE_PATH> [--out <PNG_PATH>] [--svg-out <SVG_PATH>] [--scale <FACTOR>]"
     );
+    println!("  whylag-cli verify-fixtures [--dir <FIXTURES_DIR>]");
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

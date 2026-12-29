@@ -66,6 +66,9 @@
 # 离线查看单份样本的完整诊断输出
 cargo run -p whylag-cli -- analyze fixtures/<category>/<slug>.whylag.jsonl.zst
 
-# 自动发现并全量回归 fixtures/ 下所有样本（CI 同款校验）
+# 通过 CLI 逐条校验 fixtures/ 下所有样本（CI 同款回归命令，便携版亦可直接运行 whylag-cli.exe）
+cargo run -p whylag-cli -- verify-fixtures --dir fixtures
+
+# 自动发现并全量回归 fixtures/ 下所有样本（cargo test 回归套件）
 cargo test -p whylag-engine --test fixtures_regression
 ```

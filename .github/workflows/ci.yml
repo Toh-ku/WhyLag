@@ -31,6 +31,8 @@ jobs:
         run: cargo clippy -p whylag-schema -p whylag-engine -p whylag-render --all-targets -- -D warnings
       - name: Test platform-independent crates
         run: cargo test -p whylag-schema -p whylag-engine -p whylag-render
+      - name: Verify fixtures regression (CLI)
+        run: cargo run -p whylag-cli -- verify-fixtures --dir fixtures
 
   windows-msvc-workspace:
     name: Full Workspace & Desktop (Windows MSVC)
@@ -70,3 +72,5 @@ jobs:
         run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
       - name: Test workspace (MSVC)
         run: cargo test --workspace --target x86_64-pc-windows-msvc
+      - name: Verify fixtures regression (CLI)
+        run: cargo run -p whylag-cli --target x86_64-pc-windows-msvc -- verify-fixtures --dir fixtures
