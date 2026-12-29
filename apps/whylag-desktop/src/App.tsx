@@ -24,11 +24,13 @@ import {
 } from "./api";
 import {
   formatBytes,
+  isEnglish,
   type DesktopSettings,
   type FixtureShortcut,
   type HistoryRecord,
   type HistorySummary,
   type RecordingStatus,
+  type ReportLocale,
   type SystemOverview,
 } from "./types";
 import { HomeView } from "./views/HomeView";
@@ -49,6 +51,7 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   sound_volume: 80,
   notifications_enabled: true,
   presentmon_sdk_dir: null,
+  language: "zh-cn",
 };
 
 const DEFAULT_RECORDING: RecordingStatus = {
@@ -75,6 +78,11 @@ export function App() {
   const [activeRecord, setActiveRecord] = useState<HistoryRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const locale: ReportLocale = settings.language;
+  const en = isEnglish(locale);
+  const localeRef = useRef<ReportLocale>(locale);
+  localeRef.current = locale;
 
   const lastCompletedIdRef = useRef<string | null>(null);
 
@@ -124,7 +132,7 @@ export function App() {
         }
       } catch (err) {
         if (!cancelled) {
-          showToast("error", extractErrorMessage(err));
+          showToast("error", extractErrorMessage(err, localeRef.current));
         }
       }
     })();
@@ -165,11 +173,13 @@ export function App() {
             setView("report");
             showToast(
               "success",
-              `实机录制完成，已生成《${record.report.game_name}》诊断报告。`,
+              isEnglish(localeRef.current)
+                ? `Live capture complete — diagnosis ready for ${record.report.game_name}.`
+                : `实机录制完成，已生成《${record.report.game_name}》诊断报告。`,
             );
           } catch (err) {
             if (active) {
-              showToast("error", extractErrorMessage(err));
+              showToast("error", extractErrorMessage(err, localeRef.current));
             }
           }
         })();
@@ -201,7 +211,7 @@ export function App() {
       setRecording(next);
       showToast("info", next.status_message);
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     }
   };
 
@@ -211,7 +221,7 @@ export function App() {
       setRecording(next);
       showToast("info", next.status_message);
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     }
   };
 
@@ -219,7 +229,7 @@ export function App() {
     try {
       await relaunchAsAdmin();
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     }
   };
 
@@ -233,9 +243,14 @@ export function App() {
       setHistory(updated);
       setActiveRecord(record);
       setView("report");
-      showToast("success", `已完成《${record.report.game_name}》离线诊断。`);
+      showToast(
+        "success",
+        en
+          ? `Offline diagnosis ready for ${record.report.game_name}.`
+          : `已完成《${record.report.game_name}》离线诊断。`,
+      );
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     } finally {
       setBusy(false);
     }
@@ -250,9 +265,14 @@ export function App() {
       setHistory(updated);
       setActiveRecord(record);
       setView("report");
-      showToast("success", `已加载真实样本《${record.report.game_name}》诊断报告。`);
+      showToast(
+        "success",
+        en
+          ? `Loaded real fixture diagnosis for ${record.report.game_name}.`
+          : `已加载真实样本《${record.report.game_name}》诊断报告。`,
+      );
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     } finally {
       setBusy(false);
     }
@@ -266,7 +286,7 @@ export function App() {
       setActiveRecord(record);
       setView("report");
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     } finally {
       setBusy(false);
     }
@@ -280,9 +300,12 @@ export function App() {
         setActiveRecord(null);
         setView("home");
       }
-      showToast("info", "已删除选中的本地体检记录。");
+      showToast(
+        "info",
+        en ? "Deleted selected history entry." : "已删除选中的本地体检记录。",
+      );
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     }
   };
 
@@ -294,12 +317,15 @@ export function App() {
       const dims =
         res.width && res.height ? `${res.width}×${res.height} px` : "";
       const size = res.size_bytes ? formatBytes(res.size_bytes) : "";
+      const meta = `${dims}${dims && size ? " · " : ""}${size}`;
       showToast(
         "success",
-        `已导出高清长图 ${res.file_name ?? ""}（${dims}${dims && size ? " · " : ""}${size}）。`,
+        en
+          ? `Exported HiDPI PNG card ${res.file_name ?? ""} (${meta}).`
+          : `已导出高清长图 ${res.file_name ?? ""}（${meta}）。`,
       );
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     } finally {
       setBusy(false);
     }
@@ -310,31 +336,58 @@ export function App() {
     try {
       const res = await exportSanitizedArchive(historyId);
       if (!res.saved) return;
-      const size = res.size_bytes ? `（${formatBytes(res.size_bytes)}）` : "";
+      const size = res.size_bytes ? formatBytes(res.size_bytes) : "";
       showToast(
         "success",
-        `已导出脱敏回放包 ${res.file_name ?? ""}${size}。`,
+        en
+          ? `Exported sanitized trace archive ${res.file_name ?? ""}${size ? ` (${size})` : ""}.`
+          : `已导出脱敏回放包 ${res.file_name ?? ""}${size ? `（${size}）` : ""}。`,
       );
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applySavedSettings = async (
+    next: DesktopSettings,
+    toastText?: string,
+  ) => {
+    setBusy(true);
+    try {
+      const saved = await saveSettings(next);
+      setSettings(saved);
+      const [sys, rec] = await Promise.all([
+        getSystemOverview(),
+        getRecordingStatus(),
+      ]);
+      setOverview(sys);
+      setRecording(rec);
+      if (activeRecord) {
+        const refreshed = await loadHistoryReport(activeRecord.summary.id);
+        setActiveRecord(refreshed);
+      }
+      if (toastText) {
+        showToast("success", toastText);
+      }
+    } catch (err) {
+      showToast("error", extractErrorMessage(err, next.language));
     } finally {
       setBusy(false);
     }
   };
 
   const handleSaveSettings = async (next: DesktopSettings) => {
-    setBusy(true);
-    try {
-      const saved = await saveSettings(next);
-      setSettings(saved);
-      const sys = await getSystemOverview();
-      setOverview(sys);
-      showToast("success", "本地设置已保存。");
-    } catch (err) {
-      showToast("error", extractErrorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    await applySavedSettings(
+      next,
+      isEnglish(next.language) ? "Local settings saved." : "本地设置已保存。",
+    );
+  };
+
+  const handleToggleLanguage = async () => {
+    const nextLang: ReportLocale = en ? "zh-cn" : "en-us";
+    await applySavedSettings({ ...settings, language: nextLang });
   };
 
   const handleRefreshOverview = async () => {
@@ -344,7 +397,7 @@ export function App() {
       setOverview(sys);
       showToast("info", sys.presentmon.detail);
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     } finally {
       setBusy(false);
     }
@@ -354,7 +407,7 @@ export function App() {
     try {
       await openDataDir();
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     }
   };
 
@@ -364,9 +417,12 @@ export function App() {
       await clearHistory();
       setHistory([]);
       setActiveRecord(null);
-      showToast("info", "已清空全部本地历史记录。");
+      showToast(
+        "info",
+        en ? "Cleared all local history records." : "已清空全部本地历史记录。",
+      );
     } catch (err) {
-      showToast("error", extractErrorMessage(err));
+      showToast("error", extractErrorMessage(err, locale));
     } finally {
       setBusy(false);
     }
@@ -391,25 +447,38 @@ export function App() {
             <div className="brand-title">
               <h1>WhyLag</h1>
               <span className="brand-subtitle">
-                为啥卡 · PC 游戏卡顿与硬件瓶颈诊断
+                {en
+                  ? "PC Game Stutter & Hardware Bottleneck Doctor"
+                  : "为啥卡 · PC 游戏卡顿与硬件瓶颈诊断"}
               </span>
             </div>
             <div className="hardware-strip tabular">
               {overview
                 ? `${overview.hardware_summary}${overview.display_resolution ? ` | ${overview.display_resolution}${overview.display_refresh_hz ? `@${overview.display_refresh_hz}Hz` : ""}` : ""}`
-                : "正在读取本机硬件配置..."}
+                : en
+                  ? "Probing local hardware profile..."
+                  : "正在读取本机硬件配置..."}
             </div>
           </div>
         </div>
 
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || recording.phase !== "idle"}
+            title={en ? "Switch to Simplified Chinese" : "Switch to English"}
+            onClick={handleToggleLanguage}
+          >
+            {en ? "中文" : "EN"}
+          </button>
           {view !== "home" && (
             <button
               type="button"
               className="btn"
               onClick={() => setView("home")}
             >
-              首页
+              {en ? "Home" : "首页"}
             </button>
           )}
           {view !== "settings" && (
@@ -418,7 +487,7 @@ export function App() {
               className="btn"
               onClick={() => setView("settings")}
             >
-              设置
+              {en ? "Settings" : "设置"}
             </button>
           )}
         </div>
@@ -435,7 +504,7 @@ export function App() {
                 style={{ padding: "2px 8px", fontSize: 12 }}
                 onClick={handleOpenDataDir}
               >
-                打开数据目录
+                {en ? "Open Data Folder" : "打开数据目录"}
               </button>
             )}
             <button
@@ -444,7 +513,7 @@ export function App() {
               style={{ padding: "2px 6px", fontSize: 12 }}
               onClick={() => setToast(null)}
             >
-              关闭
+              {en ? "Close" : "关闭"}
             </button>
           </div>
         </div>
@@ -452,6 +521,7 @@ export function App() {
 
       {view === "home" && (
         <HomeView
+          locale={locale}
           overview={overview}
           recording={recording}
           history={history}
@@ -470,6 +540,7 @@ export function App() {
 
       {view === "report" && activeRecord && (
         <ReportView
+          locale={locale}
           record={activeRecord}
           busy={busy}
           onBack={() => setView("home")}
@@ -480,6 +551,7 @@ export function App() {
 
       {view === "settings" && (
         <SettingsView
+          locale={locale}
           settings={settings}
           overview={overview}
           historyCount={history.length}

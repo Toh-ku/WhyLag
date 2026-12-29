@@ -7,6 +7,7 @@ import type {
   HistoryRecord,
   HistorySummary,
   RecordingStatus,
+  ReportLocale,
   SmokeStatus,
   SystemOverview,
 } from "./types";
@@ -16,7 +17,10 @@ interface StructuredError {
   message?: string;
 }
 
-export function extractErrorMessage(error: unknown): string {
+export function extractErrorMessage(
+  error: unknown,
+  locale: ReportLocale = "zh-cn",
+): string {
   if (typeof error === "string") {
     return error;
   }
@@ -29,7 +33,9 @@ export function extractErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
-  return "发生未知错误，请稍后重试。";
+  return locale === "en-us"
+    ? "An unexpected error occurred. Please try again."
+    : "发生未知错误，请稍后重试。";
 }
 
 export function getSystemOverview(): Promise<SystemOverview> {

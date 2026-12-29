@@ -1,3 +1,5 @@
+export type ReportLocale = "zh-cn" | "en-us";
+
 export type MetricValue<T> =
   | { status: "available"; value: T }
   | { status: "unavailable" };
@@ -75,6 +77,7 @@ export interface ProMetricsSummary {
 
 export interface DiagnosisReport {
   schema_version: number;
+  locale: ReportLocale;
   game_name: string;
   resolution: Resolution | null;
   effective_duration_secs: number;
@@ -125,6 +128,7 @@ export interface HistorySummary {
   game_name: string;
   severity: SeverityLight;
   primary_label: string;
+  primary_kind?: BottleneckKind | null;
   primary_confidence: Confidence;
   avg_fps: number;
   one_percent_low_fps: number;
@@ -143,6 +147,7 @@ export interface DesktopSettings {
   sound_volume: number;
   notifications_enabled: boolean;
   presentmon_sdk_dir: string | null;
+  language: ReportLocale;
 }
 
 export interface ExportResult {
@@ -178,6 +183,10 @@ export interface RecordingStatus {
   retained_failed_archive: string | null;
 }
 
+export function isEnglish(locale: ReportLocale): boolean {
+  return locale === "en-us";
+}
+
 export function formatDuration(secs: number): string {
   const safe = Math.max(0, Math.round(secs));
   const mins = Math.floor(safe / 60);
@@ -185,8 +194,11 @@ export function formatDuration(secs: number): string {
   return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
 }
 
-export function formatUnixTime(unixSecs: number): string {
-  if (!unixSecs) return "未知时间";
+export function formatUnixTime(
+  unixSecs: number,
+  locale: ReportLocale = "zh-cn",
+): string {
+  if (!unixSecs) return isEnglish(locale) ? "Unknown time" : "未知时间";
   const d = new Date(unixSecs * 1000);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -199,44 +211,83 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KiB`;
 }
 
-export function severityLabel(severity: SeverityLight): string {
+export function severityLabel(
+  severity: SeverityLight,
+  locale: ReportLocale = "zh-cn",
+): string {
+  const en = isEnglish(locale);
   switch (severity) {
     case "green":
-      return "运行平稳";
+      return en ? "Smooth" : "运行平稳";
     case "yellow":
-      return "存在可调瓶颈";
+      return en ? "Moderate Bottleneck" : "存在可调瓶颈";
     case "red":
-      return "明显瓶颈 / 卡顿";
+      return en ? "Severe Bottleneck / Stutter" : "明显瓶颈 / 卡顿";
     case "gray_uncertain":
-      return "证据不足（谨慎结论）";
+      return en ? "Uncertain (Low Evidence)" : "证据不足（谨慎结论）";
   }
 }
 
-export function confidenceLabel(confidence: Confidence): string {
+export function confidenceLabel(
+  confidence: Confidence,
+  locale: ReportLocale = "zh-cn",
+): string {
+  const en = isEnglish(locale);
   switch (confidence) {
     case "high":
-      return "高置信度";
+      return en ? "High Confidence" : "高置信度";
     case "medium":
-      return "中置信度";
+      return en ? "Medium Confidence" : "中置信度";
     case "low":
-      return "低置信度";
+      return en ? "Low Confidence" : "低置信度";
   }
 }
 
-export function stutterCauseLabel(cause: StutterCause): string {
+export function bottleneckKindLabel(
+  kind: BottleneckKind,
+  locale: ReportLocale = "zh-cn",
+): string {
+  const en = isEnglish(locale);
+  switch (kind) {
+    case "igpu_fallback":
+      return en ? "Running on Integrated GPU" : "游戏误跑在核显上";
+    case "frame_rate_capped":
+      return en ? "Frame Rate Capped / VSync" : "已开启锁帧或垂直同步";
+    case "thermal_throttling":
+      return en ? "Thermal Throttling" : "撞温度墙降频";
+    case "vram_spill":
+      return en ? "VRAM Exhausted (Spill)" : "爆显存（借用系统内存）";
+    case "ram_paging":
+      return en ? "System RAM Exhausted" : "系统内存不足（触发虚拟内存换页）";
+    case "gpu_bound":
+      return en ? "GPU Compute Bottleneck" : "显卡算力瓶颈";
+    case "cpu_or_memory_bound":
+      return en ? "CPU / Memory Bottleneck" : "CPU / 内存子系统瓶颈";
+    case "underutilized_hardware":
+      return en ? "Hardware Underutilized" : "硬件均未跑满（疑似非硬件瓶颈）";
+    case "balanced":
+      return en ? "Balanced Hardware Load" : "硬件负载基本均衡";
+  }
+}
+
+export function stutterCauseLabel(
+  cause: StutterCause,
+  locale: ReportLocale = "zh-cn",
+): string {
+  const en = isEnglish(locale);
   switch (cause) {
     case "vram_spill":
-      return "显存溢出换页";
+      return en ? "VRAM Spill Paging" : "显存溢出换页";
     case "ram_paging":
-      return "内存不足硬分页";
+      return en ? "System RAM Hard Paging" : "内存不足硬分页";
     case "disk_read_latency":
-      return "硬盘高延迟读盘";
+      return en ? "Disk Read Latency" : "硬盘高延迟读盘";
     case "background_process":
-      return "后台进程抢占";
+      return en ? "Background Contention" : "后台进程抢占";
     case "cpu_spike_or_shader_compile":
-      return "CPU 尖峰 / 着色器编译";
+      return en ? "CPU Spike / Shader Compile" : "CPU 尖峰 / 着色器编译";
     case "no_hardware_anomaly":
-      return "未见明显硬件异常";
+      return en ? "No Hardware Anomaly" : "未见明显硬件异常";
   }
 }
 
@@ -255,16 +306,20 @@ export function formatMetricNumber(
   metric: MetricValue<number>,
   digits: number,
   suffix: string,
+  locale: ReportLocale = "zh-cn",
 ): string {
   if (metric.status === "unavailable") {
-    return "未提供";
+    return isEnglish(locale) ? "N/A" : "未提供";
   }
   return `${metric.value.toFixed(digits)}${suffix}`;
 }
 
-export function formatMetricMiBFromGb(metric: MetricValue<number>): string {
+export function formatMetricMiBFromGb(
+  metric: MetricValue<number>,
+  locale: ReportLocale = "zh-cn",
+): string {
   if (metric.status === "unavailable") {
-    return "未提供";
+    return isEnglish(locale) ? "N/A" : "未提供";
   }
   return `${Math.round(metric.value * 1024)} MiB`;
 }
