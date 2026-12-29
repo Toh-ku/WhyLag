@@ -73,11 +73,11 @@
 
 ## 完成标准（Done criteria）
 
-- [ ] `ReportLocale` 向后兼容既有 `history.json` 与 `fixtures/`
-- [ ] `whylag-engine` 与 `whylag-render` 支持真实样本中文 & 英文双语诊断与高清 PNG 出图
-- [ ] `whylag-cli` 支持 `--lang zh|en`
-- [ ] 桌面端 3 视图、设置持久化、托盘菜单、错误提示与历史切换语言重算全量通过验证
-- [ ] 全套 Cargo 与前端检查零错误零警告通过
+- [x] `ReportLocale` 向后兼容既有 `history.json` 与 `fixtures/`
+- [x] `whylag-engine` 与 `whylag-render` 支持真实样本中文 & 英文双语诊断与高清 PNG 出图
+- [x] `whylag-cli` 支持 `--lang zh|en`
+- [x] 桌面端 3 视图、设置持久化、托盘菜单、错误提示与历史切换语言重算全量通过验证
+- [x] 全套 Cargo 与前端检查零错误零警告通过
 
 ## STOP 条件
 
