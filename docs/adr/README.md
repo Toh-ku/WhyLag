@@ -9,6 +9,7 @@
 | [ADR-0001](./0001-presentmon-v2-telemetry-backend.md) | 采用 Intel PresentMon SDK v2 作为主遥测后端 | Accepted | 2026-12-27 |
 | [ADR-0002](./0002-windows-supplemental-collectors.md) | Windows 系统级补充采集接口选型（纠偏显存、CPU 频率与后台卡顿溯源） | Accepted | 2026-12-27 |
 | [ADR-0003](./0003-offline-replay-and-evidence-engine.md) | 离线回放数据契约与多维证据诊断引擎架构 | Accepted | 2026-12-27 |
+| [ADR-0004](./0004-conservative-cleaning-and-failed-capture-retention.md) | 脏片段保守清洗原则与失败录制回放包保留契约 | Proposed | 2026-12-29 |
 
 
 ## 状态说明

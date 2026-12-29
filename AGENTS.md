@@ -19,6 +19,12 @@
 2. **严格遵循 Plan 执行**：按 `docs/plans/NNN-*.md` 实施时，先执行 Drift check；每步完成后必须跑对应 Verify 命令；触发任意 STOP 条件立即停止并汇报。
 3. **同一次提交同步演进**：代码、规范文档、测试与 Plan 状态在同一批改动中保持一致，禁止“只改代码不改文档”。
 
+### ADR 主动编写与决策前置规范
+不要把 ADR 狭义理解成“立项初期的顶层选型”。当存在 2 个及以上合理方案且影响后续维护或用户体验的折中，哪怕最终改动代码量不大，只要未来开发者会追问“为什么当年选 A 不选 B，Agent 必须在编写业务代码前**主动起草一篇新的 `Proposed` ADR**（复制 [docs/adr/template.md](docs/adr/template.md) 为 `docs/adr/NNNN-short-kebab-title.md` 并登记至 [docs/adr/README.md](docs/adr/README.md)），经维护者确认转为 `Accepted` 后再拆 Plan 编码：
+
+- **反模式禁令**：禁止把隐含架构取舍的问题包装成“顺手修个小 Bug”直接改代码；排查 Bug 时一旦发现根因是原有设计假设失效或权衡失衡，应先停下写 `Proposed` ADR 对齐决策，再进入 Plan 与实施。
+- **不可变原则**：已为 `Accepted` 的 ADR 正文不可直接篡改；补充细化或推翻旧决策时，必须新增 ADR 并在新文档中明确引用或标注 `Supersedes ADR-XXXX`。
+
 ### 左移原则（Shift-Left Principle）
 把缺陷发现、契约校验、测试与安全把关尽可能前置到研发流程的更早阶段，拒绝“先写完再说、留到联调/上线兜底”：
 1. **设计左移**：架构分歧、接口边界与未核实假设必须在编码前通过 `spec/`、`adr/` 与 `open-questions.md` 收敛，不带着模糊假设直接写代码。
