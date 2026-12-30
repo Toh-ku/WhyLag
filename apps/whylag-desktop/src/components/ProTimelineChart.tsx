@@ -16,32 +16,32 @@ interface ProTimelineChartProps {
 }
 
 const CHART_W = 860;
-const PAD_L = 52;
+const PAD_L = 50;
 const PAD_R = 16;
 const PAD_T = 14;
 const PAD_B = 26;
 const PLOT_W = CHART_W - PAD_L - PAD_R;
 
-const TOP_H = 186;
+const TOP_H = 182;
 const TOP_PLOT_H = TOP_H - PAD_T - PAD_B;
 
-const BOT_H = 128;
+const BOT_H = 124;
 const BOT_PLOT_H = BOT_H - PAD_T - PAD_B;
 
 function stutterColor(cause: StutterCause): string {
   switch (cause) {
     case "vram_spill":
-      return "#ef4444";
+      return "#e11d48";
     case "ram_paging":
-      return "#f97316";
+      return "#ea580c";
     case "disk_read_latency":
-      return "#eab308";
+      return "#d97706";
     case "background_process":
-      return "#a855f7";
+      return "#7c3aed";
     case "cpu_spike_or_shader_compile":
-      return "#38bdf8";
+      return "#2563eb";
     case "no_hardware_anomaly":
-      return "#94a3b8";
+      return "#64748b";
   }
 }
 
@@ -65,7 +65,10 @@ function buildAreaPath(
   const first = coords[0];
   const last = coords[coords.length - 1];
   const line = coords
-    .map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
+    .map(
+      ([x, y], idx) =>
+        `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`,
+    )
     .join(" ");
   return `${line} L${last[0].toFixed(1)},${baselineY.toFixed(1)} L${first[0].toFixed(1)},${baselineY.toFixed(1)} Z`;
 }
@@ -82,23 +85,29 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
       1,
     );
 
-    // Determine Y scale for Frametime / GPU Busy using the 95th percentile of buckets
-    // so a single huge stutter doesn't flatten the normal frame-time curve.
     const sortedDisp = [...pts]
       .map((p) => p.display_ms)
       .sort((a, b) => a - b);
     const p95Disp =
-      sortedDisp[Math.min(sortedDisp.length - 1, Math.floor(sortedDisp.length * 0.95))] ??
-      33.3;
+      sortedDisp[
+        Math.min(sortedDisp.length - 1, Math.floor(sortedDisp.length * 0.95))
+      ] ?? 33.3;
     const maxGpuBusy = pts.reduce(
-      (acc, p) => (p.gpu_busy_ms != null && p.gpu_busy_ms > acc ? p.gpu_busy_ms : acc),
+      (acc, p) =>
+        p.gpu_busy_ms != null && p.gpu_busy_ms > acc ? p.gpu_busy_ms : acc,
       0,
     );
-    const frameMaxMs = niceAxisMax(Math.max(p95Disp * 1.35, maxGpuBusy * 1.2), 20);
+    const frameMaxMs = niceAxisMax(
+      Math.max(p95Disp * 1.35, maxGpuBusy * 1.2),
+      20,
+    );
 
-    const xOf = (t: number) => PAD_L + (Math.min(Math.max(t, 0), span) / span) * PLOT_W;
+    const xOf = (t: number) =>
+      PAD_L + (Math.min(Math.max(t, 0), span) / span) * PLOT_W;
     const yFrameOf = (ms: number) =>
-      PAD_T + TOP_PLOT_H - (Math.min(Math.max(ms, 0), frameMaxMs) / frameMaxMs) * TOP_PLOT_H;
+      PAD_T +
+      TOP_PLOT_H -
+      (Math.min(Math.max(ms, 0), frameMaxMs) / frameMaxMs) * TOP_PLOT_H;
 
     const dispCoords: Array<[number, number]> = pts.map((p) => [
       xOf(p.t_secs),
@@ -121,7 +130,9 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
       const denom = Math.max(freqMax - freqMin, 100);
       freqCoords = freqPoints.map((p) => [
         xOf(p.t_secs),
-        PAD_T + BOT_PLOT_H - ((p.gpu_freq_mhz! - freqMin) / denom) * BOT_PLOT_H,
+        PAD_T +
+          BOT_PLOT_H -
+          ((p.gpu_freq_mhz! - freqMin) / denom) * BOT_PLOT_H,
       ]);
     }
 
@@ -155,7 +166,9 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
 
   const nearbyStutters: TimelineStutterMarker[] = activePoint
     ? timeline.stutters.filter(
-        (s) => Math.abs(s.t_secs - activePoint.t_secs) <= Math.max(timeline.bucket_secs * 0.75, 0.75),
+        (s) =>
+          Math.abs(s.t_secs - activePoint.t_secs) <=
+          Math.max(timeline.bucket_secs * 0.75, 0.75),
       )
     : [];
 
@@ -188,45 +201,36 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
   return (
     <div className="timeline-box">
       <div className="timeline-header">
-        <div>
-          <div className="timeline-title">
-            {en
-              ? "Pro Timeline (Frametime / GPU Busy / GPU Clock)"
-              : "专业时间轴（Frametime / GPU Busy / GPU 频率）"}
-          </div>
-          <div className="card-subtitle">
-            {en
-              ? `Downsampled at ${timeline.bucket_secs.toFixed(0)}s buckets · lines close together = GPU bound; wide gap = CPU/wait bound`
-              : `按 ${timeline.bucket_secs.toFixed(0)} 秒桶降采样 · 两线紧贴偏向显卡瓶颈，明显拉开偏向 CPU/等待`}
-          </div>
+        <div className="timeline-title">
+          {en ? "Timeline" : "时序曲线"}
+          <span className="timeline-bucket tabular">
+            {timeline.bucket_secs.toFixed(0)}s
+          </span>
         </div>
         <div className="timeline-legend">
           <span className="legend-item">
-            <span className="legend-swatch" style={{ background: "#38bdf8" }} />
-            Frametime (ms)
+            <span className="legend-swatch" style={{ background: "#2563eb" }} />
+            Frametime
           </span>
           <span className="legend-item">
-            <span className="legend-swatch" style={{ background: "#10b981" }} />
-            GPU Busy (ms)
+            <span className="legend-swatch" style={{ background: "#059669" }} />
+            GPU Busy
           </span>
           {computed.freqCoords.length >= 2 && (
             <span className="legend-item">
               <span
                 className="legend-swatch"
-                style={{ background: "#f59e0b" }}
+                style={{ background: "#d97706" }}
               />
-              {en ? "GPU Clock (MHz)" : "GPU 频率 (MHz)"}
+              {en ? "GPU Clock" : "GPU 频率"}
             </span>
           )}
           {timeline.stutters.length > 0 && (
             <span className="legend-item">
-              <span
-                className="legend-dot"
-                style={{ background: "#f43f5e" }}
-              />
+              <span className="legend-dot" style={{ background: "#e11d48" }} />
               {en
-                ? `Stutters (${timeline.stutters.length})`
-                : `卡顿打点 (${timeline.stutters.length})`}
+                ? `Spikes (${timeline.stutters.length})`
+                : `卡顿 (${timeline.stutters.length})`}
             </span>
           )}
         </div>
@@ -240,15 +244,15 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
               <strong>{formatDuration(activePoint.t_secs)}</strong>
             </span>
             <span>
-              Frametime:{" "}
-              <strong style={{ color: "#38bdf8" }}>
+              Frametime{" "}
+              <strong style={{ color: "#2563eb" }}>
                 {activePoint.display_ms.toFixed(1)} ms
               </strong>{" "}
               ({(1000 / Math.max(activePoint.display_ms, 0.1)).toFixed(0)} FPS)
             </span>
             <span>
-              GPU Busy:{" "}
-              <strong style={{ color: "#10b981" }}>
+              GPU Busy{" "}
+              <strong style={{ color: "#059669" }}>
                 {activePoint.gpu_busy_ms != null
                   ? `${activePoint.gpu_busy_ms.toFixed(1)} ms`
                   : en
@@ -258,25 +262,26 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
             </span>
             {activePoint.gpu_freq_mhz != null && (
               <span>
-                {en ? "GPU Clock:" : "GPU 频率:"}{" "}
-                <strong style={{ color: "#f59e0b" }}>
+                {en ? "Clock" : "频率"}{" "}
+                <strong style={{ color: "#d97706" }}>
                   {Math.round(activePoint.gpu_freq_mhz)} MHz
                 </strong>
               </span>
             )}
             {nearbyStutters.length > 0 && (
-              <span style={{ color: "#fda4af" }}>
-                {en ? "Spike:" : "卡顿:"}{" "}
-                {Math.max(...nearbyStutters.map((s) => s.display_ms)).toFixed(0)} ms (
-                {stutterCauseLabel(nearbyStutters[0].cause, locale)})
+              <span style={{ color: "#be123c" }}>
+                {Math.max(...nearbyStutters.map((s) => s.display_ms)).toFixed(
+                  0,
+                )}{" "}
+                ms · {stutterCauseLabel(nearbyStutters[0].cause, locale)}
               </span>
             )}
           </>
         ) : (
-          <span className="card-subtitle">
+          <span className="timeline-hint">
             {en
-              ? "Hover over the chart to inspect per-second Frametime, GPU Busy, clock speed, and stutter markers."
-              : "将鼠标移至下方曲线，可逐秒查看 Frametime、GPU Busy、显卡频率与卡顿打点归因。"}
+              ? "Hover to inspect per-second Frametime, GPU Busy, clock, and stutters."
+              : "悬停曲线可逐秒查看 Frametime、GPU Busy、频率与卡顿打点。"}
           </span>
         )}
       </div>
@@ -284,7 +289,7 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
       {/* Top Track: Frametime & GPU Busy + Stutter markers */}
       <div className="timeline-track">
         <div className="timeline-track-label">
-          {en ? "Frametime vs GPU Busy (ms)" : "帧时间 Frametime vs 显卡渲染 GPU Busy (ms)"}
+          {en ? "Frametime vs GPU Busy (ms)" : "Frametime vs GPU Busy (ms)"}
         </div>
         <svg
           className="timeline-svg"
@@ -298,7 +303,6 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
               : "帧时间与 GPU Busy 时间轴图"
           }
         >
-          {/* Horizontal grid & Y labels */}
           {frameYLabels.map((val) => {
             const y = computed.yFrameOf(val);
             return (
@@ -308,14 +312,14 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
                   y1={y}
                   x2={CHART_W - PAD_R}
                   y2={y}
-                  stroke="#1e293b"
+                  stroke="#e5e7eb"
                   strokeDasharray={val === 0 ? undefined : "3 4"}
                 />
                 <text
                   x={PAD_L - 8}
                   y={y + 4}
                   textAnchor="end"
-                  fill="#64748b"
+                  fill="#9ca3af"
                   fontSize="10.5"
                 >
                   {val}ms
@@ -324,28 +328,26 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
             );
           })}
 
-          {/* 16.7ms (60 FPS) reference line when inside range */}
           {computed.frameMaxMs > 18 && (
             <line
               x1={PAD_L}
               y1={computed.yFrameOf(16.67)}
               x2={CHART_W - PAD_R}
               y2={computed.yFrameOf(16.67)}
-              stroke="#334155"
+              stroke="#d1d5db"
               strokeDasharray="2 4"
             />
           )}
 
-          {/* GPU Busy filled area + line */}
           {computed.gpuBusyCoords.length >= 2 && (
             <>
               <path
                 d={buildAreaPath(computed.gpuBusyCoords, PAD_T + TOP_PLOT_H)}
-                fill="rgba(16, 185, 129, 0.14)"
+                fill="rgba(5, 150, 105, 0.1)"
               />
               <polyline
                 fill="none"
-                stroke="#10b981"
+                stroke="#059669"
                 strokeWidth="1.8"
                 strokeLinejoin="round"
                 points={buildPolyline(computed.gpuBusyCoords)}
@@ -353,16 +355,14 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
             </>
           )}
 
-          {/* Frametime line */}
           <polyline
             fill="none"
-            stroke="#38bdf8"
+            stroke="#2563eb"
             strokeWidth="2"
             strokeLinejoin="round"
             points={buildPolyline(computed.dispCoords)}
           />
 
-          {/* Dimension B Stutter markers */}
           {timeline.stutters.map((st, idx) => {
             const x = computed.xOf(st.t_secs);
             const clampedY = computed.yFrameOf(st.display_ms);
@@ -375,7 +375,7 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
                   x2={x}
                   y2={PAD_T + TOP_PLOT_H}
                   stroke={color}
-                  strokeOpacity="0.35"
+                  strokeOpacity="0.28"
                   strokeWidth="1.2"
                 />
                 <circle
@@ -383,14 +383,13 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
                   cy={clampedY}
                   r="3.2"
                   fill={color}
-                  stroke="#0b1120"
-                  strokeWidth="1"
+                  stroke="#ffffff"
+                  strokeWidth="1.2"
                 />
               </g>
             );
           })}
 
-          {/* Hover crosshair */}
           {activeX != null && activePoint && (
             <g>
               <line
@@ -398,39 +397,37 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
                 y1={PAD_T}
                 x2={activeX}
                 y2={PAD_T + TOP_PLOT_H}
-                stroke="#cbd5e1"
-                strokeOpacity="0.55"
+                stroke="#9ca3af"
                 strokeDasharray="3 3"
               />
               <circle
                 cx={activeX}
                 cy={computed.yFrameOf(activePoint.display_ms)}
                 r="4"
-                fill="#38bdf8"
-                stroke="#0b1120"
-                strokeWidth="1.5"
+                fill="#2563eb"
+                stroke="#ffffff"
+                strokeWidth="1.6"
               />
               {activePoint.gpu_busy_ms != null && (
                 <circle
                   cx={activeX}
                   cy={computed.yFrameOf(activePoint.gpu_busy_ms)}
                   r="3.5"
-                  fill="#10b981"
-                  stroke="#0b1120"
-                  strokeWidth="1.5"
+                  fill="#059669"
+                  stroke="#ffffff"
+                  strokeWidth="1.6"
                 />
               )}
             </g>
           )}
 
-          {/* X-axis timestamps */}
           {computed.xTicks.map((tk) => (
             <text
               key={tk.t}
               x={tk.x}
               y={TOP_H - 6}
               textAnchor="middle"
-              fill="#64748b"
+              fill="#9ca3af"
               fontSize="10.5"
             >
               {tk.label}
@@ -443,7 +440,7 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
       {computed.freqCoords.length >= 2 ? (
         <div className="timeline-track">
           <div className="timeline-track-label">
-            {en ? "Effective GPU Clock (MHz)" : "显卡有效频率 (MHz)"}
+            {en ? "Effective GPU Clock (MHz)" : "GPU 有效频率 (MHz)"}
           </div>
           <svg
             className="timeline-svg"
@@ -455,42 +452,46 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
               en ? "Effective GPU clock timeline" : "显卡有效频率时间轴图"
             }
           >
-            {[computed.freqMax, Math.round((computed.freqMax + computed.freqMin) / 2), computed.freqMin].map(
-              (val, idx) => {
-                const denom = Math.max(computed.freqMax - computed.freqMin, 100);
-                const y =
-                  PAD_T + BOT_PLOT_H - ((val - computed.freqMin) / denom) * BOT_PLOT_H;
-                return (
-                  <g key={`${val}-${idx}`}>
-                    <line
-                      x1={PAD_L}
-                      y1={y}
-                      x2={CHART_W - PAD_R}
-                      y2={y}
-                      stroke="#1e293b"
-                      strokeDasharray={idx === 2 ? undefined : "3 4"}
-                    />
-                    <text
-                      x={PAD_L - 8}
-                      y={y + 4}
-                      textAnchor="end"
-                      fill="#64748b"
-                      fontSize="10.5"
-                    >
-                      {val}
-                    </text>
-                  </g>
-                );
-              },
-            )}
+            {[
+              computed.freqMax,
+              Math.round((computed.freqMax + computed.freqMin) / 2),
+              computed.freqMin,
+            ].map((val, idx) => {
+              const denom = Math.max(computed.freqMax - computed.freqMin, 100);
+              const y =
+                PAD_T +
+                BOT_PLOT_H -
+                ((val - computed.freqMin) / denom) * BOT_PLOT_H;
+              return (
+                <g key={`${val}-${idx}`}>
+                  <line
+                    x1={PAD_L}
+                    y1={y}
+                    x2={CHART_W - PAD_R}
+                    y2={y}
+                    stroke="#e5e7eb"
+                    strokeDasharray={idx === 2 ? undefined : "3 4"}
+                  />
+                  <text
+                    x={PAD_L - 8}
+                    y={y + 4}
+                    textAnchor="end"
+                    fill="#9ca3af"
+                    fontSize="10.5"
+                  >
+                    {val}
+                  </text>
+                </g>
+              );
+            })}
 
             <path
               d={buildAreaPath(computed.freqCoords, PAD_T + BOT_PLOT_H)}
-              fill="rgba(245, 158, 11, 0.12)"
+              fill="rgba(217, 119, 6, 0.09)"
             />
             <polyline
               fill="none"
-              stroke="#f59e0b"
+              stroke="#d97706"
               strokeWidth="1.9"
               strokeLinejoin="round"
               points={buildPolyline(computed.freqCoords)}
@@ -503,8 +504,7 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
                   y1={PAD_T}
                   x2={activeX}
                   y2={PAD_T + BOT_PLOT_H}
-                  stroke="#cbd5e1"
-                  strokeOpacity="0.55"
+                  stroke="#9ca3af"
                   strokeDasharray="3 3"
                 />
                 <circle
@@ -517,9 +517,9 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
                       BOT_PLOT_H
                   }
                   r="4"
-                  fill="#f59e0b"
-                  stroke="#0b1120"
-                  strokeWidth="1.5"
+                  fill="#d97706"
+                  stroke="#ffffff"
+                  strokeWidth="1.6"
                 />
               </g>
             )}
@@ -530,7 +530,7 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
                 x={tk.x}
                 y={BOT_H - 6}
                 textAnchor="middle"
-                fill="#64748b"
+                fill="#9ca3af"
                 fontSize="10.5"
               >
                 {tk.label}
@@ -541,7 +541,7 @@ export function ProTimelineChart({ timeline, locale }: ProTimelineChartProps) {
       ) : (
         <div className="timeline-empty-note">
           {en
-            ? "GPU clock time-series telemetry was unavailable in this capture."
+            ? "GPU clock telemetry unavailable in this capture."
             : "本次录制未提供 GPU 频率时序数据。"}
         </div>
       )}

@@ -11,27 +11,34 @@ import {
   stutterCauseLabel,
   type HistoryRecord,
   type ReportLocale,
+  type StutterCause,
 } from "../types";
 
 interface ReportViewProps {
   locale: ReportLocale;
   record: HistoryRecord;
-  busy: boolean;
-  onBack: () => void;
-  onExportPng: (historyId: string) => void;
-  onExportArchive: (historyId: string) => void;
 }
 
-export function ReportView({
-  locale,
-  record,
-  busy,
-  onBack,
-  onExportPng,
-  onExportArchive,
-}: ReportViewProps) {
+function stutterBarColor(cause: StutterCause): string {
+  switch (cause) {
+    case "vram_spill":
+      return "#e11d48";
+    case "ram_paging":
+      return "#ea580c";
+    case "disk_read_latency":
+      return "#d97706";
+    case "background_process":
+      return "#7c3aed";
+    case "cpu_spike_or_shader_compile":
+      return "#2563eb";
+    case "no_hardware_anomaly":
+      return "#64748b";
+  }
+}
+
+export function ReportView({ locale, record }: ReportViewProps) {
   const [proExpanded, setProExpanded] = useState(false);
-  const { report, summary } = record;
+  const { report } = record;
   const en = isEnglish(locale);
   const na = en ? "N/A" : "未提供";
 
@@ -62,98 +69,75 @@ export function ReportView({
         : `${report.pro_metrics.gpu_temp_c.value.toFixed(0)}°C`
       : na;
 
-  return (
-    <>
-      <div className="report-toolbar">
-        <button type="button" className="btn" onClick={onBack}>
-          {en ? "← Back to Home" : "← 返回首页"}
-        </button>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn btn-emerald"
-            disabled={busy}
-            onClick={() => onExportPng(summary.id)}
-          >
-            {busy
-              ? en
-                ? "Exporting..."
-                : "正在导出..."
-              : en
-                ? "Save HiDPI PNG Card"
-                : "保存高清 PNG 长图"}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy || !summary.has_archive}
-            onClick={() => onExportArchive(summary.id)}
-          >
-            {en
-              ? "Export Sanitized Archive (.whylag.jsonl.zst)"
-              : "导出脱敏回放包 (.whylag.jsonl.zst)"}
-          </button>
-        </div>
-      </div>
+  const avgTone =
+    report.metrics.avg_fps >= 60
+      ? "kpi-good"
+      : report.metrics.avg_fps >= 40
+        ? "kpi-warn"
+        : "kpi-bad";
+  const lowTone =
+    report.metrics.one_percent_low_fps >= 50
+      ? "kpi-good"
+      : report.metrics.one_percent_low_fps >= 30
+        ? "kpi-warn"
+        : "kpi-bad";
+  const stutterTone =
+    report.metrics.total_stutters === 0 || report.metrics.stutters_per_min < 2
+      ? "kpi-good"
+      : report.metrics.stutters_per_min < 6
+        ? "kpi-warn"
+        : "kpi-bad";
 
-      {/* Report Header */}
-      <section className="card report-header-card">
-        <div className="report-title-line">
-          <h2 className="report-game-name">{report.game_name}</h2>
-          <div className="meta-badges">
+  return (
+    <article className="report-canvas">
+      {/* De-chromed Report Title */}
+      <header className="report-head">
+        <div className="report-head-top">
+          <h1 className="report-game-name">{report.game_name}</h1>
+          <div className="report-meta-inline tabular">
             {report.resolution && (
-              <span className="pill pill-neutral tabular">
+              <span>
                 {report.resolution.width}×{report.resolution.height}
               </span>
             )}
-            <span className="pill pill-neutral tabular">
-              {en ? "Effective" : "有效时长"}{" "}
+            <span>
+              {en ? "Valid" : "有效"}{" "}
               {formatDuration(report.effective_duration_secs)}
             </span>
-            <span
-              className={`pill ${report.frame_gen_detected ? "pill-warn" : "pill-neutral"}`}
-            >
-              {en
-                ? `Frame Gen: ${report.frame_gen_detected ? "ON" : "OFF"}`
-                : `帧生成：${report.frame_gen_detected ? "已开启" : "未开启"}`}
+            {report.frame_gen_detected && (
+              <span className="soft-badge soft-badge-indigo">
+                {en ? "Frame Gen ON" : "帧生成已开"}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="report-hw-line tabular">{report.hardware_summary}</div>
+      </header>
+
+      {/* Semantic Tonal Verdict */}
+      <section className={`verdict-block verdict-${report.severity}`}>
+        <div className="verdict-top">
+          <h2 className="verdict-title">{report.primary.label}</h2>
+          <div className="verdict-badges">
+            <span className="verdict-pill">
+              {severityLabel(report.severity, locale)}
+            </span>
+            <span className="verdict-pill">
+              {confidenceLabel(report.primary.confidence, locale)}
             </span>
           </div>
         </div>
-        <div className="card-subtitle tabular">{report.hardware_summary}</div>
-      </section>
 
-      {/* Severity & Verdict Hero */}
-      <section className={`verdict-card verdict-${report.severity}`}>
-        <div className="verdict-headline">
-          <span className={`dot dot-${report.severity}`} />
-          <span>{severityLabel(report.severity, locale)}</span>
-          <span style={{ color: "var(--text-muted)" }}>·</span>
-          <span>
-            {en
-              ? `Primary: ${report.primary.label} (${confidenceLabel(report.primary.confidence, locale)})`
-              : `主因：${report.primary.label}（${confidenceLabel(report.primary.confidence, locale)}）`}
-          </span>
-          {report.secondary && (
-            <>
-              <span style={{ color: "var(--text-muted)" }}>·</span>
-              <span>
-                {en
-                  ? `Secondary: ${report.secondary.label} (${confidenceLabel(report.secondary.confidence, locale)})`
-                  : `次因：${report.secondary.label}（${confidenceLabel(report.secondary.confidence, locale)}）`}
-              </span>
-            </>
-          )}
-        </div>
-        <p className="verdict-summary">{report.primary.summary}</p>
         {report.secondary && (
-          <p
-            className="verdict-summary"
-            style={{ color: "var(--text-secondary)", fontSize: 13 }}
-          >
-            {en ? "Secondary note: " : "次因补充："}
-            {report.secondary.summary}
-          </p>
+          <div className="verdict-secondary">
+            {en
+              ? `Secondary: ${report.secondary.label} (${confidenceLabel(report.secondary.confidence, locale)})`
+              : `次因：${report.secondary.label}（${confidenceLabel(report.secondary.confidence, locale)}）`}
+          </div>
         )}
+
+        <p className="verdict-summary">{report.primary.summary}</p>
+
         {report.primary.evidence.length > 0 && (
           <div className="evidence-list">
             {report.primary.evidence.map((ev) => (
@@ -165,80 +149,69 @@ export function ReportView({
         )}
       </section>
 
-      {/* 3-column Fluency KPIs */}
+      {/* 3-Column Fluency KPIs */}
       <section className="kpi-grid">
-        <div className="kpi-card">
+        <div className="kpi-tile">
           <div className="kpi-label">
-            {en ? "Effective Avg FPS (Display Pacing)" : "有效平均帧（显示节奏）"}
+            {en ? "Effective Avg FPS" : "有效平均帧"}
           </div>
-          <div className="kpi-value tabular">
-            {report.metrics.avg_fps.toFixed(1)}{" "}
-            <span style={{ fontSize: 14, color: "var(--text-secondary)" }}>
-              FPS
-            </span>
-          </div>
-          <div className="kpi-sub">
-            {en
-              ? "Based on actual screen display change intervals"
-              : "基于实际屏幕换帧间隔统计"}
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-label">
-            {en ? "1% Low FPS Floor" : "流畅底线（1% Low）"}
-          </div>
-          <div className="kpi-value tabular">
-            {report.metrics.one_percent_low_fps.toFixed(1)}{" "}
-            <span style={{ fontSize: 14, color: "var(--text-secondary)" }}>
-              FPS
-            </span>
-          </div>
-          <div className="kpi-sub">
-            {en
-              ? "Slowest 1% display interval equivalent FPS"
-              : "最差 1% 帧间隔折算帧率"}
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-label">
-            {en ? "Noticeable Stutter Rate" : "明显卡顿频率"}
-          </div>
-          <div className="kpi-value tabular">
-            {report.metrics.stutters_per_min.toFixed(1)}{" "}
-            <span style={{ fontSize: 14, color: "var(--text-secondary)" }}>
-              {en ? "/min" : "次/分钟"}
-            </span>
+          <div className={`kpi-value tabular ${avgTone}`}>
+            {report.metrics.avg_fps.toFixed(1)}
+            <span className="kpi-unit">FPS</span>
           </div>
           <div className="kpi-sub tabular">
             {en
-              ? `${report.metrics.total_stutters} noticeable frame spikes in effective gameplay`
-              : `有效段共捕获 ${report.metrics.total_stutters} 次明显掉帧卡顿`}
+              ? `Filtered ${report.filtered_dirty_secs.toFixed(1)}s menus`
+              : `已过滤 ${report.filtered_dirty_secs.toFixed(1)}s 菜单/切屏`}
+          </div>
+        </div>
+
+        <div className="kpi-tile">
+          <div className="kpi-label">
+            {en ? "1% Low Floor" : "流畅底线 (1% Low)"}
+          </div>
+          <div className={`kpi-value tabular ${lowTone}`}>
+            {report.metrics.one_percent_low_fps.toFixed(1)}
+            <span className="kpi-unit">FPS</span>
+          </div>
+          <div className="kpi-sub">
+            {en ? "Slowest 1% pacing" : "最慢 1% 帧节奏下限"}
+          </div>
+        </div>
+
+        <div className="kpi-tile">
+          <div className="kpi-label">
+            {en ? "Noticeable Stutters" : "明显卡顿"}
+          </div>
+          <div className={`kpi-value tabular ${stutterTone}`}>
+            {report.metrics.total_stutters}
+            <span className="kpi-unit">{en ? "×" : "次"}</span>
+          </div>
+          <div className="kpi-sub tabular">
+            {report.metrics.stutters_per_min.toFixed(1)}{" "}
+            {en ? "/min" : "次/分钟"}
           </div>
         </div>
       </section>
 
       {/* Stutter Breakdown */}
-      <section className="card">
-        <div className="card-title-row">
-          <div>
-            <h3 className="card-title">
-              {en ? "Stutter Breakdown" : "卡顿元凶拆解"}
-            </h3>
-            <span className="card-subtitle tabular">
-              {en
-                ? `${report.metrics.total_stutters} noticeable stutters · filtered ${report.filtered_dirty_secs.toFixed(1)}s of menus / loading / Alt-Tab`
-                : `有效段共 ${report.metrics.total_stutters} 次明显卡顿，已自动过滤 ${report.filtered_dirty_secs.toFixed(1)}s 菜单 / 加载 / 切屏片段`}
-            </span>
-          </div>
+      <section className="tonal-section">
+        <div className="section-head">
+          <h3 className="section-title">
+            {en ? "Stutter Breakdown" : "卡顿元凶拆解"}
+          </h3>
+          <span className="section-meta tabular">
+            {en
+              ? `${report.metrics.total_stutters} spikes`
+              : `共 ${report.metrics.total_stutters} 次`}
+          </span>
         </div>
 
         {report.stutter_breakdown.length === 0 ? (
-          <div className="empty-state" style={{ padding: "18px 14px" }}>
+          <div className="section-empty-ok">
             {en
-              ? "Smooth effective gameplay — no noticeable transient stutters crossed the spike threshold."
-              : "本次有效游玩段未观测到达到阈值的明显瞬时卡顿。"}
+              ? "Smooth effective gameplay — no noticeable stutters observed."
+              : "有效游玩段流畅平稳，未观测到明显卡顿。"}
           </div>
         ) : (
           <div className="stutter-list">
@@ -247,20 +220,30 @@ export function ReportView({
                 totalBreakdown > 0
                   ? Math.round((item.count / totalBreakdown) * 100)
                   : 0;
+              const color = stutterBarColor(item.cause);
               return (
                 <div key={item.cause} className="stutter-item">
                   <div className="stutter-row-head">
-                    <span className="stutter-name">
-                      {stutterCauseLabel(item.cause, locale)}
-                    </span>
-                    <span className="stutter-count tabular">
-                      {en ? `${item.count}x (${pct}%)` : `${item.count} 次（${pct}%）`}
-                    </span>
+                    <div className="stutter-name-wrap">
+                      <span
+                        className="stutter-count-pill tabular"
+                        style={{ color }}
+                      >
+                        {item.count}×
+                      </span>
+                      <span className="stutter-name">
+                        {stutterCauseLabel(item.cause, locale)}
+                      </span>
+                    </div>
+                    <span className="stutter-pct tabular">{pct}%</span>
                   </div>
                   <div className="bar-track">
                     <div
                       className="bar-fill"
-                      style={{ width: `${Math.max(4, pct)}%` }}
+                      style={{
+                        width: `${Math.max(4, pct)}%`,
+                        background: color,
+                      }}
                     />
                   </div>
                   <div className="stutter-detail">{item.detail}</div>
@@ -271,29 +254,25 @@ export function ReportView({
         )}
       </section>
 
-      {/* Action Checklist */}
-      <section className="card">
-        <div className="card-title-row">
-          <div>
-            <h3 className="card-title">
-              {en ? "Recommended Actions" : "行动清单"}
-            </h3>
-            <span className="card-subtitle">
-              {en
-                ? "Always prioritizes free tuning and cooling/background checks before paid hardware upgrades"
-                : "始终优先免费可调与散热/后台排查，最后再考虑花钱升级"}
-            </span>
-          </div>
+      {/* Recommended Actions */}
+      <section className="tonal-section">
+        <div className="section-head">
+          <h3 className="section-title">
+            {en ? "Recommended Actions" : "优先行动清单"}
+          </h3>
+          <span className="section-meta">
+            {en ? "Free tuning first" : "先免费调优，最后考虑升级"}
+          </span>
         </div>
 
         <div className="action-list">
           {report.actions.map((action, idx) => (
             <div
               key={`${action.badge}-${idx}`}
-              className={`action-item ${actionPriorityClass(action.priority)}`}
+              className={`action-row ${actionPriorityClass(action.priority)}`}
             >
-              <span className="action-index tabular">{idx + 1}</span>
-              <div>
+              <span className="action-num tabular">{idx + 1}</span>
+              <div className="action-content">
                 <span className="action-badge">{action.badge}</span>
                 <div className="action-detail">{action.detail}</div>
               </div>
@@ -302,35 +281,49 @@ export function ReportView({
         </div>
       </section>
 
-      {/* Collapsible Pro Metrics */}
-      <section className="card">
+      {/* Progressive Disclosure: Pro Telemetry & Timeline */}
+      <section className="tonal-section">
         <button
           type="button"
           className="pro-toggle"
+          aria-expanded={proExpanded}
           onClick={() => setProExpanded((v) => !v)}
         >
-          <span>
+          <span className="pro-toggle-label">
+            <svg
+              className={`pro-chevron ${proExpanded ? "is-open" : ""}`}
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <path
+                d="M9 6l6 6-6 6"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            {en ? "Pro Telemetry & Timeline" : "专业硬件数据与时间轴"}
+          </span>
+          <span className="section-meta">
             {proExpanded
               ? en
-                ? "▼ Hide Pro Telemetry"
-                : "▼ 收起专业数据"
+                ? "Hide"
+                : "收起"
               : en
-                ? "▶ Show Pro Telemetry"
-                : "▶ 展开专业数据"}
-          </span>
-          <span className="card-subtitle">
-            {en
-              ? "For enthusiasts & forum support (unavailable sensors are marked N/A honestly)"
-              : "供进阶玩家与论坛硬件大佬交叉复核（缺失指标诚实标注“未提供”）"}
+                ? "Expand"
+                : "展开"}
           </span>
         </button>
 
         {proExpanded && (
-          <>
+          <div className="pro-body">
             <div className="pro-grid">
               <div className="pro-tile">
                 <div className="pro-tile-label">
-                  {en ? "GPU Busy Ratio" : "GPU Busy 占比（显卡干活比例）"}
+                  {en ? "GPU Busy Ratio" : "GPU Busy 占比"}
                 </div>
                 <div className="pro-tile-val tabular">
                   {formatMetricNumber(
@@ -351,14 +344,14 @@ export function ReportView({
 
               <div className="pro-tile">
                 <div className="pro-tile-label">
-                  {en ? "GPU Core Temperature" : "GPU 核心温度"}
+                  {en ? "GPU Temperature" : "GPU 核心温度"}
                 </div>
                 <div className="pro-tile-val tabular">{gpuTempDisplay}</div>
               </div>
 
               <div className="pro-tile">
                 <div className="pro-tile-label">
-                  {en ? "Peak / Total Dedicated VRAM" : "专用显存峰值 / 容量"}
+                  {en ? "Dedicated VRAM" : "专用显存峰值 / 总量"}
                 </div>
                 <div className="pro-tile-val tabular">
                   {vramDedicatedDisplay}
@@ -367,7 +360,7 @@ export function ReportView({
 
               <div className="pro-tile">
                 <div className="pro-tile-label">
-                  {en ? "WDDM Shared VRAM Peak Surge" : "WDDM 共享显存峰值增量"}
+                  {en ? "Shared VRAM Surge" : "共享显存跃升 (WDDM)"}
                 </div>
                 <div className="pro-tile-val tabular">
                   {formatMetricMiBFromGb(
@@ -379,7 +372,7 @@ export function ReportView({
 
               <div className="pro-tile">
                 <div className="pro-tile-label">
-                  {en ? "Filtered Dirty Segments" : "自动过滤脏片段"}
+                  {en ? "Filtered Segments" : "过滤脏片段"}
                 </div>
                 <div className="pro-tile-val tabular">
                   {report.filtered_dirty_secs.toFixed(1)} {en ? "s" : "秒"}
@@ -390,15 +383,15 @@ export function ReportView({
             {report.timeline && report.timeline.points.length >= 2 && (
               <ProTimelineChart timeline={report.timeline} locale={locale} />
             )}
-          </>
+          </div>
         )}
       </section>
 
-      <div className="report-footer">
+      <footer className="report-footer">
         {en
-          ? "100% Local Analysis · Zero Telemetry · Privacy Sanitized · Diagnosed by WhyLag"
-          : "100% 本地分析 · 零联网上传 · 已通过脱敏校验 · Diagnosed by WhyLag"}
-      </div>
-    </>
+          ? "100% Local & Offline · Privacy Sanitized · Diagnosed by WhyLag"
+          : "100% 本地离线分析 · 已脱敏处理 · Diagnosed by WhyLag"}
+      </footer>
+    </article>
   );
 }
