@@ -12,6 +12,7 @@
 | [ADR-0004](./0004-conservative-cleaning-and-failed-capture-retention.md) | 脏片段保守清洗原则与失败录制回放包保留契约 | Accepted | 2026-12-29 |
 | [ADR-0005](./0005-bilingual-i18n-report-and-ui-architecture.md) | 中英双语（i18n）诊断报告、长图渲染与桌面端架构 | Accepted | 2026-12-29 |
 | [ADR-0006](./0006-collapsible-pro-timeline-contract-and-svg-chart.md) | 折叠专业时间轴数据契约与零依赖 SVG 双轨图架构 | Accepted | 2026-12-30 |
+| [ADR-0007](./0007-dechromed-single-canvas-and-light-tonal-ui.md) | De-chromed Single-Canvas 桌面端架构与极简浅灰白 Tonal Layering 视觉体系 | Accepted | 2026-12-30 |
 
 
 ## 状态说明
