@@ -385,11 +385,6 @@ export function App() {
     );
   };
 
-  const handleToggleLanguage = async () => {
-    const nextLang: ReportLocale = en ? "zh-cn" : "en-us";
-    await applySavedSettings({ ...settings, language: nextLang });
-  };
-
   const handleRefreshOverview = async () => {
     setBusy(true);
     try {
@@ -463,15 +458,6 @@ export function App() {
         </div>
 
         <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn"
-            disabled={busy || recording.phase !== "idle"}
-            title={en ? "Switch to Simplified Chinese" : "Switch to English"}
-            onClick={handleToggleLanguage}
-          >
-            {en ? "中文" : "EN"}
-          </button>
           {view !== "home" && (
             <button
               type="button"

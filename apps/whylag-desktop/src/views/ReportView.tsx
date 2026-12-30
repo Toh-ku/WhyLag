@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProTimelineChart } from "../components/ProTimelineChart";
 import {
   actionPriorityClass,
   confidenceLabel,
@@ -325,63 +326,71 @@ export function ReportView({
         </button>
 
         {proExpanded && (
-          <div className="pro-grid">
-            <div className="pro-tile">
-              <div className="pro-tile-label">
-                {en ? "GPU Busy Ratio" : "GPU Busy 占比（显卡干活比例）"}
+          <>
+            <div className="pro-grid">
+              <div className="pro-tile">
+                <div className="pro-tile-label">
+                  {en ? "GPU Busy Ratio" : "GPU Busy 占比（显卡干活比例）"}
+                </div>
+                <div className="pro-tile-val tabular">
+                  {formatMetricNumber(
+                    report.pro_metrics.gpu_bound_ratio_pct,
+                    1,
+                    "%",
+                    locale,
+                  )}
+                </div>
               </div>
-              <div className="pro-tile-val tabular">
-                {formatMetricNumber(
-                  report.pro_metrics.gpu_bound_ratio_pct,
-                  1,
-                  "%",
-                  locale,
-                )}
+
+              <div className="pro-tile">
+                <div className="pro-tile-label">
+                  {en ? "Effective GPU Clock" : "GPU 有效频率"}
+                </div>
+                <div className="pro-tile-val tabular">{gpuFreqDisplay}</div>
+              </div>
+
+              <div className="pro-tile">
+                <div className="pro-tile-label">
+                  {en ? "GPU Core Temperature" : "GPU 核心温度"}
+                </div>
+                <div className="pro-tile-val tabular">{gpuTempDisplay}</div>
+              </div>
+
+              <div className="pro-tile">
+                <div className="pro-tile-label">
+                  {en ? "Peak / Total Dedicated VRAM" : "专用显存峰值 / 容量"}
+                </div>
+                <div className="pro-tile-val tabular">
+                  {vramDedicatedDisplay}
+                </div>
+              </div>
+
+              <div className="pro-tile">
+                <div className="pro-tile-label">
+                  {en ? "WDDM Shared VRAM Peak Surge" : "WDDM 共享显存峰值增量"}
+                </div>
+                <div className="pro-tile-val tabular">
+                  {formatMetricMiBFromGb(
+                    report.pro_metrics.vram_shared_peak_delta_gb,
+                    locale,
+                  )}
+                </div>
+              </div>
+
+              <div className="pro-tile">
+                <div className="pro-tile-label">
+                  {en ? "Filtered Dirty Segments" : "自动过滤脏片段"}
+                </div>
+                <div className="pro-tile-val tabular">
+                  {report.filtered_dirty_secs.toFixed(1)} {en ? "s" : "秒"}
+                </div>
               </div>
             </div>
 
-            <div className="pro-tile">
-              <div className="pro-tile-label">
-                {en ? "Effective GPU Clock" : "GPU 有效频率"}
-              </div>
-              <div className="pro-tile-val tabular">{gpuFreqDisplay}</div>
-            </div>
-
-            <div className="pro-tile">
-              <div className="pro-tile-label">
-                {en ? "GPU Core Temperature" : "GPU 核心温度"}
-              </div>
-              <div className="pro-tile-val tabular">{gpuTempDisplay}</div>
-            </div>
-
-            <div className="pro-tile">
-              <div className="pro-tile-label">
-                {en ? "Peak / Total Dedicated VRAM" : "专用显存峰值 / 容量"}
-              </div>
-              <div className="pro-tile-val tabular">{vramDedicatedDisplay}</div>
-            </div>
-
-            <div className="pro-tile">
-              <div className="pro-tile-label">
-                {en ? "WDDM Shared VRAM Peak Surge" : "WDDM 共享显存峰值增量"}
-              </div>
-              <div className="pro-tile-val tabular">
-                {formatMetricMiBFromGb(
-                  report.pro_metrics.vram_shared_peak_delta_gb,
-                  locale,
-                )}
-              </div>
-            </div>
-
-            <div className="pro-tile">
-              <div className="pro-tile-label">
-                {en ? "Filtered Dirty Segments" : "自动过滤脏片段"}
-              </div>
-              <div className="pro-tile-val tabular">
-                {report.filtered_dirty_secs.toFixed(1)} {en ? "s" : "秒"}
-              </div>
-            </div>
-          </div>
+            {report.timeline && report.timeline.points.length >= 2 && (
+              <ProTimelineChart timeline={report.timeline} locale={locale} />
+            )}
+          </>
         )}
       </section>
 

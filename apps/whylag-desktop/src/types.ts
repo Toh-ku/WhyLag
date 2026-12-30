@@ -75,6 +75,26 @@ export interface ProMetricsSummary {
   vram_shared_peak_delta_gb: MetricValue<number>;
 }
 
+export interface TimelinePoint {
+  t_secs: number;
+  display_ms: number;
+  gpu_busy_ms?: number | null;
+  gpu_freq_mhz?: number | null;
+}
+
+export interface TimelineStutterMarker {
+  t_secs: number;
+  display_ms: number;
+  cause: StutterCause;
+}
+
+export interface ReportTimeline {
+  bucket_secs: number;
+  span_secs: number;
+  points: TimelinePoint[];
+  stutters: TimelineStutterMarker[];
+}
+
 export interface DiagnosisReport {
   schema_version: number;
   locale: ReportLocale;
@@ -91,6 +111,7 @@ export interface DiagnosisReport {
   stutter_breakdown: StutterCategorySummary[];
   actions: ActionRecommendation[];
   pro_metrics: ProMetricsSummary;
+  timeline?: ReportTimeline | null;
 }
 
 export interface GpuOverviewItem {
