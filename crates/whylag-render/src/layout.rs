@@ -1,5 +1,5 @@
-//! DPI-independent SVG diagnosis card generator with CJK-aware text wrapping and
-//! shift-left privacy validation.
+//! DPI-independent SVG diagnosis card generator with CJK-aware text wrapping,
+//! minimalist light tonal layering, and shift-left privacy validation.
 
 use std::fmt::Write as _;
 
@@ -15,8 +15,8 @@ pub const CARD_LOGICAL_WIDTH: f32 = 920.0;
 
 const OUTER_PAD: f32 = 28.0;
 const INNER_WIDTH: f32 = CARD_LOGICAL_WIDTH - OUTER_PAD * 2.0; // 864.0
-const CARD_PAD_X: f32 = 24.0;
-const SECTION_GAP: f32 = 18.0;
+const CARD_PAD_X: f32 = 26.0;
+const SECTION_GAP: f32 = 16.0;
 
 fn count_f32(n: usize) -> f32 {
     f32::from(u16::try_from(n).unwrap_or(u16::MAX))
@@ -239,9 +239,9 @@ pub fn build_diagnosis_svg(
     y = render_fluency_row(&mut body, report, y) + SECTION_GAP;
     y = render_stutter_card(&mut body, report, y) + SECTION_GAP;
     y = render_actions_card(&mut body, report, y) + SECTION_GAP;
-    y = render_pro_metrics_card(&mut body, report, y) + 16.0;
+    y = render_pro_metrics_card(&mut body, report, y) + 14.0;
 
-    let footer_y = y + 16.0;
+    let footer_y = y + 14.0;
     let x_left = OUTER_PAD + 4.0;
     let x_right = CARD_LOGICAL_WIDTH - OUTER_PAD - 4.0;
     let ver = env!("CARGO_PKG_VERSION");
@@ -252,11 +252,11 @@ pub fn build_diagnosis_svg(
     };
     let _ = writeln!(
         body,
-        r#"  <text x="{x_left:.1}" y="{footer_y:.1}" class="muted" font-size="12">{footer_left}</text>"#,
+        r#"  <text x="{x_left:.1}" y="{footer_y:.1}" class="subtle" font-size="12">{footer_left}</text>"#,
     );
     let _ = writeln!(
         body,
-        r#"  <text x="{x_right:.1}" y="{footer_y:.1}" class="muted" font-size="12" text-anchor="end">Diagnosed by WhyLag v{ver}</text>"#,
+        r#"  <text x="{x_right:.1}" y="{footer_y:.1}" class="subtle" font-size="12" text-anchor="end">Diagnosed by WhyLag v{ver}</text>"#,
     );
 
     let total_height = (footer_y + OUTER_PAD).ceil();
@@ -271,22 +271,17 @@ pub fn build_diagnosis_svg(
     );
     let _ = writeln!(
         svg,
-        r##"  <defs>
-    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#818CF8"/>
-    </linearGradient>
-  </defs>
-  <style>
+        r##"  <style>
     text {{ font-family: {escaped_fonts}; }}
-    .title {{ fill: #F8FAFC; font-weight: 700; }}
-    .heading {{ fill: #F1F5F9; font-weight: 700; }}
-    .body {{ fill: #E2E8F0; font-weight: 400; }}
-    .muted {{ fill: #94A3B8; font-weight: 400; }}
-    .kpi-label {{ fill: #94A3B8; font-weight: 600; }}
+    .title {{ fill: #111827; font-weight: 700; }}
+    .heading {{ fill: #111827; font-weight: 700; }}
+    .body {{ fill: #1F2937; font-weight: 400; }}
+    .muted {{ fill: #6B7280; font-weight: 400; }}
+    .subtle {{ fill: #8B95A5; font-weight: 400; }}
+    .kpi-label {{ fill: #6B7280; font-weight: 600; }}
     .kpi-value {{ font-weight: 700; }}
   </style>
-  <rect width="{w:.0}" height="{h:.0}" fill="#0B1120"/>"##,
+  <rect width="{w:.0}" height="{h:.0}" fill="#F4F5F7"/>"##,
     );
     svg.push_str(&body);
     svg.push_str("</svg>\n");
@@ -294,47 +289,71 @@ pub fn build_diagnosis_svg(
     Ok((svg, CARD_LOGICAL_WIDTH, total_height))
 }
 
+fn draw_brand_mark(out: &mut String, x0: f32, mark_y: f32) {
+    let _ = writeln!(
+        out,
+        r##"  <rect x="{x0:.1}" y="{mark_y:.1}" width="20" height="20" rx="6" fill="#111827"/>"##,
+    );
+    let p1x = x0 + 3.0;
+    let p2x = x0 + 6.5;
+    let p3x = x0 + 8.8;
+    let p4x = x0 + 11.4;
+    let p5x = x0 + 13.6;
+    let p6x = x0 + 17.0;
+    let py_mid = mark_y + 10.5;
+    let py_hi = mark_y + 5.0;
+    let py_lo = mark_y + 15.2;
+    let py_end = mark_y + 9.5;
+    let _ = writeln!(
+        out,
+        r##"  <polyline points="{p1x:.1},{py_mid:.1} {p2x:.1},{py_mid:.1} {p3x:.1},{py_hi:.1} {p4x:.1},{py_lo:.1} {p5x:.1},{py_end:.1} {p6x:.1},{py_end:.1}" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"##,
+    );
+}
+
 fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
-    let hw_lines = wrap_text(&report.hardware_summary, 106.0);
+    let hw_lines = wrap_text(&report.hardware_summary, 104.0);
     let hw_line_h = 20.0_f32;
-    let card_h = 100.0 + count_f32(hw_lines.len()) * hw_line_h;
+    let card_h = 98.0 + count_f32(hw_lines.len()) * hw_line_h;
 
     let _ = writeln!(
         out,
-        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
-    );
-    let _ = writeln!(
-        out,
-        r#"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="4" rx="2" fill="url(#brandGrad)"/>"#,
+        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="16" fill="#FFFFFF"/>"##,
     );
 
     let en = report.locale.is_english();
     let x0 = OUTER_PAD + CARD_PAD_X;
-    let brand_y = y + 32.0;
+    draw_brand_mark(out, x0, y + 18.0);
+
+    let brand_y = y + 32.5;
+    let brand_x = x0 + 27.0;
     let (brand_title, brand_sub, x_sub) = if en {
         (
             "WhyLag",
             "PC Game Stutter &amp; Bottleneck Doctor",
-            x0 + 62.0,
+            brand_x + 58.0,
         )
     } else {
-        ("WhyLag · 为啥卡", "PC 游戏卡顿与硬件瓶颈诊断卡", x0 + 114.0)
+        (
+            "WhyLag · 为啥卡",
+            "PC 游戏卡顿与硬件瓶颈诊断卡",
+            brand_x + 122.0,
+        )
     };
     let _ = writeln!(
         out,
-        r##"  <text x="{x0:.1}" y="{brand_y:.1}" fill="#38BDF8" font-size="13" font-weight="700">{brand_title}</text>"##,
+        r##"  <text x="{brand_x:.1}" y="{brand_y:.1}" fill="#111827" font-size="13.5" font-weight="700">{brand_title}</text>"##,
     );
     let _ = writeln!(
         out,
-        r#"  <text x="{x_sub:.1}" y="{brand_y:.1}" class="muted" font-size="12">{brand_sub}</text>"#,
+        r#"  <text x="{x_sub:.1}" y="{brand_y:.1}" class="subtle" font-size="12">{brand_sub}</text>"#,
     );
 
     let mut pill_x_right = OUTER_PAD + INNER_WIDTH - CARD_PAD_X;
     let (fg_text, fg_pill_bg, fg_text_color) = match (en, report.frame_gen_detected) {
-        (true, true) => ("Frame Gen: ON", "#312E81", "#C7D2FE"),
-        (true, false) => ("Frame Gen: OFF", "#1E293B", "#94A3B8"),
-        (false, true) => ("帧生成: 已开启", "#312E81", "#C7D2FE"),
-        (false, false) => ("帧生成: 未开启", "#1E293B", "#94A3B8"),
+        (true, true) => ("Frame Gen: ON", "#EEF2FF", "#4338CA"),
+        (true, false) => ("Frame Gen: OFF", "#F3F4F6", "#6B7280"),
+        (false, true) => ("帧生成: 已开启", "#EEF2FF", "#4338CA"),
+        (false, false) => ("帧生成: 未开启", "#F3F4F6", "#6B7280"),
     };
     pill_x_right = draw_right_pill(
         out,
@@ -347,10 +366,7 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
     );
 
     let dur_text = if en {
-        format!(
-            "Effective {}",
-            format_duration(report.effective_duration_secs)
-        )
+        format!("Valid {}", format_duration(report.effective_duration_secs))
     } else {
         format!(
             "有效时长 {}",
@@ -362,8 +378,8 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
         pill_x_right - 8.0,
         y + 16.0,
         &dur_text,
-        "#1E293B",
-        "#CBD5E1",
+        "#F3F4F6",
+        "#4B5563",
         11.5,
     );
 
@@ -374,8 +390,8 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
             pill_x_right - 8.0,
             y + 16.0,
             &res_text,
-            "#1E293B",
-            "#CBD5E1",
+            "#F3F4F6",
+            "#4B5563",
             11.5,
         );
     }
@@ -387,12 +403,12 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
         r#"  <text x="{x0:.1}" y="{game_y:.1}" class="title" font-size="24">{game_title}</text>"#,
     );
 
-    let mut line_y = y + 96.0;
+    let mut line_y = y + 95.0;
     for line in &hw_lines {
         let escaped = escape_xml(line);
         let _ = writeln!(
             out,
-            r##"  <text x="{x0:.1}" y="{line_y:.1}" fill="#CBD5E1" font-size="13">{escaped}</text>"##,
+            r##"  <text x="{x0:.1}" y="{line_y:.1}" fill="#6B7280" font-size="13">{escaped}</text>"##,
         );
         line_y += hw_line_h;
     }
@@ -403,9 +419,9 @@ fn render_header(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
 fn wrap_evidence_lines(evidence: &[String]) -> Vec<String> {
     let mut lines = Vec::new();
     for ev in evidence {
-        for (idx, wrapped) in wrap_text(ev, 108.0).into_iter().enumerate() {
+        for (idx, wrapped) in wrap_text(ev, 106.0).into_iter().enumerate() {
             if idx == 0 {
-                lines.push(format!("• {wrapped}"));
+                lines.push(format!("· {wrapped}"));
             } else {
                 lines.push(format!("  {wrapped}"));
             }
@@ -416,12 +432,13 @@ fn wrap_evidence_lines(evidence: &[String]) -> Vec<String> {
 
 fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
     let en = report.locale.is_english();
-    let (accent, tint_bg, border, light_label) = severity_palette(report.severity, report.locale);
-    let summary_lines = wrap_text(&report.primary.summary, 102.0);
+    let (accent, tint_bg, accent_text, light_label) =
+        severity_palette(report.severity, report.locale);
+    let summary_lines = wrap_text(&report.primary.summary, 100.0);
     let evidence_lines = wrap_evidence_lines(&report.primary.evidence);
 
     let sec_h = if report.secondary.is_some() {
-        28.0
+        26.0
     } else {
         0.0
     };
@@ -431,56 +448,55 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
     } else {
         10.0 + count_f32(evidence_lines.len()) * 20.0
     };
-    let card_h = 56.0 + sec_h + summary_h + evidence_h + 12.0;
+    let card_h = 56.0 + sec_h + summary_h + evidence_h + 14.0;
 
     let _ = writeln!(
         out,
-        r#"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="{tint_bg}" stroke="{border}" stroke-width="1"/>"#,
+        r#"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="16" fill="{tint_bg}"/>"#,
     );
+    let bar_x = OUTER_PAD + 12.0;
+    let bar_y = y + 18.0;
+    let bar_h = (card_h - 36.0).max(20.0);
     let _ = writeln!(
         out,
-        r#"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="6" height="{card_h:.1}" rx="3" fill="{accent}"/>"#,
+        r#"  <rect x="{bar_x:.1}" y="{bar_y:.1}" width="4" height="{bar_h:.1}" rx="2" fill="{accent}"/>"#,
     );
 
     let x0 = OUTER_PAD + CARD_PAD_X + 6.0;
     let mut cur_y = y + 36.0;
-    let cx = x0 + 6.0;
-    let cy = cur_y - 6.0;
-    let tx = x0 + 22.0;
 
-    let _ = writeln!(
-        out,
-        r#"  <circle cx="{cx:.1}" cy="{cy:.1}" r="7" fill="{accent}"/>"#,
-    );
     let primary_title = if en {
         escape_xml(&truncate_visual(
             &format!("Primary: {}", report.primary.label),
-            50.0,
+            48.0,
         ))
     } else {
-        escape_xml(&format!("主因：{}", report.primary.label))
+        escape_xml(&truncate_visual(
+            &format!("主因：{}", report.primary.label),
+            46.0,
+        ))
     };
     let _ = writeln!(
         out,
-        r#"  <text x="{tx:.1}" y="{cur_y:.1}" class="title" font-size="20">{primary_title}</text>"#,
+        r#"  <text x="{x0:.1}" y="{cur_y:.1}" class="title" font-size="19.5">{primary_title}</text>"#,
     );
 
     let mut right_x = OUTER_PAD + INNER_WIDTH - CARD_PAD_X;
     let (conf_text, conf_bg, conf_color) =
         confidence_badge(report.primary.confidence, report.locale);
-    right_x = draw_right_pill(out, right_x, y + 18.0, conf_text, conf_bg, conf_color, 12.0);
+    right_x = draw_right_pill(out, right_x, y + 18.0, conf_text, conf_bg, conf_color, 11.5);
     let _ = draw_right_pill(
         out,
         right_x - 8.0,
         y + 18.0,
         light_label,
-        "#0F172A",
-        accent,
-        12.0,
+        "#FFFFFF",
+        accent_text,
+        11.5,
     );
 
     if let Some(sec) = &report.secondary {
-        cur_y += 28.0;
+        cur_y += 26.0;
         let (sec_conf_text, _, _) = confidence_badge(sec.confidence, report.locale);
         let sec_line = if en {
             escape_xml(&format!("Secondary: {} ({sec_conf_text})", sec.label))
@@ -489,7 +505,7 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         };
         let _ = writeln!(
             out,
-            r##"  <text x="{tx:.1}" y="{cur_y:.1}" fill="#FDE68A" font-size="14" font-weight="600">{sec_line}</text>"##,
+            r##"  <text x="{x0:.1}" y="{cur_y:.1}" fill="#4B5563" font-size="13.5" font-weight="600">{sec_line}</text>"##,
         );
     }
 
@@ -498,7 +514,7 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         let escaped = escape_xml(line);
         let _ = writeln!(
             out,
-            r##"  <text x="{x0:.1}" y="{cur_y:.1}" fill="#F1F5F9" font-size="14.5">{escaped}</text>"##,
+            r##"  <text x="{x0:.1}" y="{cur_y:.1}" fill="#1F2937" font-size="14.5">{escaped}</text>"##,
         );
         cur_y += 23.0;
     }
@@ -509,7 +525,7 @@ fn render_verdict_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
             let escaped = escape_xml(line);
             let _ = writeln!(
                 out,
-                r##"  <text x="{x0:.1}" y="{cur_y:.1}" fill="#CBD5E1" font-size="12.5">{escaped}</text>"##,
+                r##"  <text x="{x0:.1}" y="{cur_y:.1}" fill="#4B5563" font-size="12.5">{escaped}</text>"##,
             );
             cur_y += 20.0;
         }
@@ -531,16 +547,13 @@ fn build_fluency_kpis(
                 "Effective Avg FPS",
                 format!("{:.1} FPS", report.metrics.avg_fps),
                 avg_color,
-                format!(
-                    "Filtered {:.1}s menus/transitions",
-                    report.filtered_dirty_secs
-                ),
+                format!("Filtered {:.1}s menus", report.filtered_dirty_secs),
             ),
             (
                 "1% Low FPS",
                 format!("{:.1} FPS", report.metrics.one_percent_low_fps),
                 low_color,
-                "Slowest 1% display pacing floor".to_owned(),
+                "Slowest 1% pacing floor".to_owned(),
             ),
             (
                 "Noticeable Stutters",
@@ -552,10 +565,10 @@ fn build_fluency_kpis(
     } else {
         [
             (
-                "有效平均帧 (Avg FPS)",
+                "有效平均帧",
                 format!("{:.1} FPS", report.metrics.avg_fps),
                 avg_color,
-                format!("已过滤 {:.1}s 过渡/菜单片段", report.filtered_dirty_secs),
+                format!("已过滤 {:.1}s 菜单/切屏", report.filtered_dirty_secs),
             ),
             (
                 "流畅底线 (1% Low)",
@@ -564,7 +577,7 @@ fn build_fluency_kpis(
                 "最慢 1% 帧节奏下限".to_owned(),
             ),
             (
-                "明显卡顿 (Display Spike)",
+                "明显卡顿",
                 format!("{} 次", report.metrics.total_stutters),
                 stutter_color,
                 format!(
@@ -577,43 +590,43 @@ fn build_fluency_kpis(
 }
 
 fn render_fluency_row(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
-    let gap = 16.0_f32;
+    let gap = 14.0_f32;
     let col_w = (INNER_WIDTH - gap * 2.0) / 3.0;
     let card_h = 108.0_f32;
 
     let avg_color = if report.metrics.avg_fps >= 60.0 {
-        "#34D399"
+        "#059669"
     } else if report.metrics.avg_fps >= 40.0 {
-        "#FBBF24"
+        "#D97706"
     } else {
-        "#F87171"
+        "#E11D48"
     };
 
     let low_color = if report.metrics.one_percent_low_fps >= 50.0 {
-        "#34D399"
+        "#059669"
     } else if report.metrics.one_percent_low_fps >= 30.0 {
-        "#FBBF24"
+        "#D97706"
     } else {
-        "#F87171"
+        "#E11D48"
     };
 
     let en = report.locale.is_english();
     let (stutter_tag, stutter_color) = if report.metrics.total_stutters == 0 {
-        (if en { "None" } else { "极佳" }, "#34D399")
+        (if en { "None" } else { "极佳" }, "#059669")
     } else if report.metrics.stutters_per_min < 2.0 {
-        (if en { "Mild" } else { "轻微" }, "#34D399")
+        (if en { "Mild" } else { "轻微" }, "#059669")
     } else if report.metrics.stutters_per_min < 6.0 {
-        (if en { "Frequent" } else { "偏多" }, "#FBBF24")
+        (if en { "Frequent" } else { "偏多" }, "#D97706")
     } else {
-        (if en { "Severe" } else { "严重" }, "#F87171")
+        (if en { "Severe" } else { "严重" }, "#E11D48")
     };
 
     let kpis = build_fluency_kpis(report, avg_color, low_color, stutter_color, stutter_tag);
 
     for (idx, (label, value, color, sub)) in kpis.iter().enumerate() {
         let x = OUTER_PAD + count_f32(idx) * (col_w + gap);
-        let tx = x + 20.0;
-        let label_y = y + 28.0;
+        let tx = x + 22.0;
+        let label_y = y + 29.0;
         let val_y = y + 68.0;
         let sub_y = y + 92.0;
         let escaped_label = escape_xml(label);
@@ -621,7 +634,7 @@ fn render_fluency_row(out: &mut String, report: &DiagnosisReport, y: f32) -> f32
         let escaped_sub = escape_xml(sub);
         let _ = writeln!(
             out,
-            r##"  <rect x="{x:.1}" y="{y:.1}" width="{col_w:.1}" height="{card_h:.1}" rx="12" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
+            r##"  <rect x="{x:.1}" y="{y:.1}" width="{col_w:.1}" height="{card_h:.1}" rx="14" fill="#FFFFFF"/>"##,
         );
         let _ = writeln!(
             out,
@@ -633,7 +646,7 @@ fn render_fluency_row(out: &mut String, report: &DiagnosisReport, y: f32) -> f32
         );
         let _ = writeln!(
             out,
-            r#"  <text x="{tx:.1}" y="{sub_y:.1}" class="muted" font-size="12">{escaped_sub}</text>"#,
+            r#"  <text x="{tx:.1}" y="{sub_y:.1}" class="subtle" font-size="12">{escaped_sub}</text>"#,
         );
     }
 
@@ -664,8 +677,8 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         .iter()
         .map(|item| {
             let (cause_name, bar_color) = stutter_cause_style(item.cause, report.locale);
-            let detail_lines = wrap_text(&item.detail, 96.0);
-            let row_h = 28.0 + count_f32(detail_lines.len()) * 19.0 + 10.0;
+            let detail_lines = wrap_text(&item.detail, 94.0);
+            let row_h = 28.0 + count_f32(detail_lines.len()) * 19.0 + 12.0;
             #[allow(clippy::cast_precision_loss)]
             let ratio = (item.count as f32 / max_count as f32).clamp(0.08, 1.0);
             StutterRow {
@@ -680,18 +693,18 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         .collect();
 
     let content_h: f32 = if rows.is_empty() {
-        42.0
+        40.0
     } else {
         rows.iter().map(|r| r.row_h).sum()
     };
-    let card_h = 54.0 + content_h + 10.0;
+    let card_h = 56.0 + content_h + 10.0;
     let x0 = OUTER_PAD + CARD_PAD_X;
     let xr = OUTER_PAD + INNER_WIDTH - CARD_PAD_X;
     let title_y = y + 32.0;
 
     let _ = writeln!(
         out,
-        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
+        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="16" fill="#FFFFFF"/>"##,
     );
     let heading = if en {
         "Stutter Breakdown"
@@ -700,27 +713,21 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
     };
     let _ = writeln!(
         out,
-        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="16">{heading}</text>"#,
+        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="15.5">{heading}</text>"#,
     );
     let sub = escape_xml(&if en {
-        format!(
-            "{} noticeable stutters (causal absorption)",
-            report.metrics.total_stutters
-        )
+        format!("{} noticeable spikes", report.metrics.total_stutters)
     } else {
-        format!(
-            "共 {} 次明显卡顿（按因果吸收链归因）",
-            report.metrics.total_stutters
-        )
+        format!("共 {} 次明显卡顿", report.metrics.total_stutters)
     });
     let _ = writeln!(
         out,
-        r#"  <text x="{xr:.1}" y="{title_y:.1}" class="muted" font-size="12" text-anchor="end">{sub}</text>"#,
+        r#"  <text x="{xr:.1}" y="{title_y:.1}" class="subtle" font-size="12" text-anchor="end">{sub}</text>"#,
     );
 
     let mut cur_y = y + 54.0;
     if rows.is_empty() {
-        let empty_y = cur_y + 20.0;
+        let empty_y = cur_y + 18.0;
         let empty_msg = if en {
             "Smooth effective gameplay — no noticeable stutters observed."
         } else {
@@ -728,7 +735,7 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         };
         let _ = writeln!(
             out,
-            r##"  <text x="{x0:.1}" y="{empty_y:.1}" fill="#34D399" font-size="14">{empty_msg}</text>"##,
+            r##"  <text x="{x0:.1}" y="{empty_y:.1}" fill="#059669" font-size="14" font-weight="500">{empty_msg}</text>"##,
         );
     } else {
         for row in &rows {
@@ -743,11 +750,11 @@ fn render_stutter_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
 fn draw_stutter_row(out: &mut String, x0: f32, cur_y: f32, row: &StutterRow) {
     let bar_track_w = 220.0_f32;
     let bar_x = OUTER_PAD + INNER_WIDTH - CARD_PAD_X - bar_track_w;
-    let bx = x0 + 26.0;
-    let tx = x0 + 64.0;
+    let bx = x0 + 25.0;
+    let tx = x0 + 62.0;
     let badge_ty = cur_y + 15.5;
     let cause_ty = cur_y + 16.0;
-    let bar_y = cur_y + 7.0;
+    let bar_y = cur_y + 8.0;
     let fill_w = (bar_track_w * row.ratio).max(8.0);
     let color = row.bar_color;
     let badge = escape_xml(&row.badge);
@@ -755,7 +762,7 @@ fn draw_stutter_row(out: &mut String, x0: f32, cur_y: f32, row: &StutterRow) {
 
     let _ = writeln!(
         out,
-        r##"  <rect x="{x0:.1}" y="{cur_y:.1}" width="52" height="22" rx="6" fill="#1E293B" stroke="#334155" stroke-width="1"/>"##,
+        r##"  <rect x="{x0:.1}" y="{cur_y:.1}" width="50" height="22" rx="6" fill="#F3F4F6"/>"##,
     );
     let _ = writeln!(
         out,
@@ -763,15 +770,15 @@ fn draw_stutter_row(out: &mut String, x0: f32, cur_y: f32, row: &StutterRow) {
     );
     let _ = writeln!(
         out,
-        r##"  <text x="{tx:.1}" y="{cause_ty:.1}" fill="#F1F5F9" font-size="14" font-weight="600">{cause_name}</text>"##,
+        r##"  <text x="{tx:.1}" y="{cause_ty:.1}" fill="#111827" font-size="14" font-weight="600">{cause_name}</text>"##,
     );
     let _ = writeln!(
         out,
-        r##"  <rect x="{bar_x:.1}" y="{bar_y:.1}" width="{bar_track_w:.1}" height="8" rx="4" fill="#1E293B"/>"##,
+        r##"  <rect x="{bar_x:.1}" y="{bar_y:.1}" width="{bar_track_w:.1}" height="6" rx="3" fill="#EAECEF"/>"##,
     );
     let _ = writeln!(
         out,
-        r#"  <rect x="{bar_x:.1}" y="{bar_y:.1}" width="{fill_w:.1}" height="8" rx="4" fill="{color}"/>"#,
+        r#"  <rect x="{bar_x:.1}" y="{bar_y:.1}" width="{fill_w:.1}" height="6" rx="3" fill="{color}"/>"#,
     );
 
     let mut detail_y = cur_y + 38.0;
@@ -779,7 +786,7 @@ fn draw_stutter_row(out: &mut String, x0: f32, cur_y: f32, row: &StutterRow) {
         let escaped = escape_xml(line);
         let _ = writeln!(
             out,
-            r##"  <text x="{tx:.1}" y="{detail_y:.1}" fill="#CBD5E1" font-size="13">{escaped}</text>"##,
+            r##"  <text x="{tx:.1}" y="{detail_y:.1}" fill="#4B5563" font-size="13">{escaped}</text>"##,
         );
         detail_y += 19.0;
     }
@@ -792,7 +799,7 @@ struct ActionRow {
     badge_color: &'static str,
     badge_w: f32,
     lines: Vec<String>,
-    row_h: f32,
+    box_h: f32,
 }
 
 fn render_actions_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f32 {
@@ -802,9 +809,9 @@ fn render_actions_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         .enumerate()
         .map(|(idx, act)| {
             let (badge_bg, badge_color) = action_priority_colors(act.priority);
-            let badge_w = pill_width(&act.badge, 11.5, 10.0);
-            let lines = wrap_text(&act.detail, 98.0);
-            let row_h = 26.0 + count_f32(lines.len()) * 20.0 + 10.0;
+            let badge_w = pill_width(&act.badge, 11.0, 9.0);
+            let lines = wrap_text(&act.detail, 94.0);
+            let box_h = 34.0 + count_f32(lines.len()) * 20.0 + 12.0;
             ActionRow {
                 index: idx + 1,
                 badge: act.badge.clone(),
@@ -812,24 +819,26 @@ fn render_actions_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
                 badge_color,
                 badge_w,
                 lines,
-                row_h,
+                box_h,
             }
         })
         .collect();
 
+    let row_gap = 8.0_f32;
     let content_h: f32 = if rows.is_empty() {
         36.0
     } else {
-        rows.iter().map(|r| r.row_h).sum()
+        rows.iter().map(|r| r.box_h).sum::<f32>()
+            + count_f32(rows.len().saturating_sub(1)) * row_gap
     };
-    let card_h = 54.0 + content_h + 10.0;
+    let card_h = 54.0 + content_h + 20.0;
     let x0 = OUTER_PAD + CARD_PAD_X;
     let xr = OUTER_PAD + INNER_WIDTH - CARD_PAD_X;
     let title_y = y + 32.0;
 
     let _ = writeln!(
         out,
-        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
+        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="16" fill="#FFFFFF"/>"##,
     );
     let en = report.locale.is_english();
     let heading = if en {
@@ -838,20 +847,20 @@ fn render_actions_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
         "优先行动清单"
     };
     let sub = if en {
-        "Free quick wins first — hardware upgrades last"
+        "Free quick wins first"
     } else {
-        "先免费调优与排查，最后再考虑升级硬件"
+        "先免费调优，最后考虑升级"
     };
     let _ = writeln!(
         out,
-        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="16">{heading}</text>"#,
+        r#"  <text x="{x0:.1}" y="{title_y:.1}" class="heading" font-size="15.5">{heading}</text>"#,
     );
     let _ = writeln!(
         out,
-        r#"  <text x="{xr:.1}" y="{title_y:.1}" class="muted" font-size="12" text-anchor="end">{sub}</text>"#,
+        r#"  <text x="{xr:.1}" y="{title_y:.1}" class="subtle" font-size="12" text-anchor="end">{sub}</text>"#,
     );
 
-    let mut cur_y = y + 54.0;
+    let mut cur_y = y + 50.0;
     if rows.is_empty() {
         let empty_y = cur_y + 18.0;
         let empty_msg = if en {
@@ -864,50 +873,58 @@ fn render_actions_card(out: &mut String, report: &DiagnosisReport, y: f32) -> f3
             r#"  <text x="{x0:.1}" y="{empty_y:.1}" class="muted" font-size="13.5">{empty_msg}</text>"#,
         );
     } else {
+        let box_w = INNER_WIDTH - CARD_PAD_X * 2.0;
         for row in &rows {
-            draw_action_row(out, x0, cur_y, row);
-            cur_y += row.row_h;
+            draw_action_row(out, x0, cur_y, box_w, row);
+            cur_y += row.box_h + row_gap;
         }
     }
 
     y + card_h
 }
 
-fn draw_action_row(out: &mut String, x0: f32, cur_y: f32, row: &ActionRow) {
-    let cx = x0 + 11.0;
-    let cy = cur_y + 11.0;
-    let num_y = cur_y + 15.0;
-    let px = x0 + 32.0;
+fn draw_action_row(out: &mut String, x0: f32, cur_y: f32, box_w: f32, row: &ActionRow) {
+    let box_h = row.box_h;
+    let cx = x0 + 24.0;
+    let cy = cur_y + 22.0;
+    let num_y = cur_y + 26.0;
+    let px = x0 + 46.0;
+    let badge_top_y = cur_y + 11.0;
+    let badge_text_y = cur_y + 25.5;
     let bw = row.badge_w;
     let bg = row.badge_bg;
     let fg = row.badge_color;
-    let badge_tx = px + bw / 2.0;
+    let badge_center_x = px + bw / 2.0;
     let badge = escape_xml(&row.badge);
     let idx = row.index;
 
     let _ = writeln!(
         out,
-        r##"  <circle cx="{cx:.1}" cy="{cy:.1}" r="11" fill="#1E293B" stroke="#334155" stroke-width="1"/>"##,
+        r##"  <rect x="{x0:.1}" y="{cur_y:.1}" width="{box_w:.1}" height="{box_h:.1}" rx="11" fill="#F7F8FA"/>"##,
     );
     let _ = writeln!(
         out,
-        r##"  <text x="{cx:.1}" y="{num_y:.1}" fill="#E2E8F0" font-size="12" font-weight="700" text-anchor="middle">{idx}</text>"##,
+        r##"  <circle cx="{cx:.1}" cy="{cy:.1}" r="11" fill="#EAECEF"/>"##,
     );
     let _ = writeln!(
         out,
-        r#"  <rect x="{px:.1}" y="{cur_y:.1}" width="{bw:.1}" height="22" rx="6" fill="{bg}"/>"#,
+        r##"  <text x="{cx:.1}" y="{num_y:.1}" fill="#374151" font-size="12" font-weight="700" text-anchor="middle">{idx}</text>"##,
     );
     let _ = writeln!(
         out,
-        r#"  <text x="{badge_tx:.1}" y="{num_y:.1}" fill="{fg}" font-size="11.5" font-weight="600" text-anchor="middle">{badge}</text>"#,
+        r#"  <rect x="{px:.1}" y="{badge_top_y:.1}" width="{bw:.1}" height="21" rx="6" fill="{bg}"/>"#,
+    );
+    let _ = writeln!(
+        out,
+        r#"  <text x="{badge_center_x:.1}" y="{badge_text_y:.1}" fill="{fg}" font-size="11" font-weight="600" text-anchor="middle">{badge}</text>"#,
     );
 
-    let mut line_y = cur_y + 40.0;
+    let mut line_y = cur_y + 50.0;
     for line in &row.lines {
         let escaped = escape_xml(line);
         let _ = writeln!(
             out,
-            r##"  <text x="{px:.1}" y="{line_y:.1}" fill="#E2E8F0" font-size="13.5">{escaped}</text>"##,
+            r##"  <text x="{px:.1}" y="{line_y:.1}" fill="#1F2937" font-size="13.5">{escaped}</text>"##,
         );
         line_y += 20.0;
     }
@@ -937,7 +954,7 @@ fn build_pro_metric_tiles(report: &DiagnosisReport, na: &str) -> [(&'static str,
             if en {
                 format!("{c:.0}°C ({lim:.0}% throttled)")
             } else {
-                format!("{c:.0}°C（撞墙 {lim:.0}%）")
+                format!("{c:.0}°C（温限 {lim:.0}%）")
             }
         }
         (MetricValue::Available(c), MetricValue::Unavailable) => format!("{c:.0}°C"),
@@ -980,12 +997,12 @@ fn build_pro_metric_tiles(report: &DiagnosisReport, na: &str) -> [(&'static str,
         ]
     } else {
         [
-            ("显卡干活比例 (GPU Busy)", gpu_busy),
-            ("显卡有效频率", gpu_freq),
-            ("显卡核心温度", gpu_temp),
+            ("GPU Busy 占比", gpu_busy),
+            ("GPU 有效频率", gpu_freq),
+            ("GPU 核心温度", gpu_temp),
             ("专用显存峰值 / 总量", vram_ded),
             ("共享显存跃升 (WDDM)", vram_shared),
-            ("采样有效片段", session_span),
+            ("有效采样窗口", session_span),
         ]
     }
 }
@@ -995,17 +1012,17 @@ fn render_pro_metrics_card(out: &mut String, report: &DiagnosisReport, y: f32) -
     let na = if en { "N/A" } else { "未提供" };
     let tiles = build_pro_metric_tiles(report, na);
 
-    let card_h = 186.0_f32;
+    let card_h = 192.0_f32;
     let x0 = OUTER_PAD + CARD_PAD_X;
-    let title_y = y + 30.0;
+    let title_y = y + 32.0;
     let heading = if en {
-        "Hardware Telemetry Summary (For Enthusiasts &amp; Support)"
+        "Hardware Telemetry Summary"
     } else {
-        "专业硬件指标摘要（供论坛/大佬复核）"
+        "专业硬件指标摘要"
     };
     let _ = writeln!(
         out,
-        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="14" fill="#131C31" stroke="#24324D" stroke-width="1"/>"##,
+        r##"  <rect x="{OUTER_PAD:.1}" y="{y:.1}" width="{INNER_WIDTH:.1}" height="{card_h:.1}" rx="16" fill="#FFFFFF"/>"##,
     );
     let _ = writeln!(
         out,
@@ -1013,29 +1030,29 @@ fn render_pro_metrics_card(out: &mut String, report: &DiagnosisReport, y: f32) -
     );
 
     let grid_w = INNER_WIDTH - CARD_PAD_X * 2.0;
-    let gap = 12.0_f32;
+    let gap = 10.0_f32;
     let tile_w = (grid_w - gap * 2.0) / 3.0;
-    let tile_h = 56.0_f32;
+    let tile_h = 58.0_f32;
 
     for (idx, (label, val)) in tiles.iter().enumerate() {
         let col = count_f32(idx % 3);
         let row = count_f32(idx / 3);
         let tx = x0 + col * (tile_w + gap);
-        let ty = y + 46.0 + row * (tile_h + gap);
+        let ty = y + 48.0 + row * (tile_h + gap);
         let lx = tx + 14.0;
         let ly = ty + 21.0;
-        let vy = ty + 43.0;
+        let vy = ty + 44.0;
         let escaped_label = escape_xml(label);
         let escaped_val = escape_xml(val);
-        let val_fill = if val == na { "#64748B" } else { "#F1F5F9" };
+        let val_fill = if val == na { "#9CA3AF" } else { "#111827" };
 
         let _ = writeln!(
             out,
-            r##"  <rect x="{tx:.1}" y="{ty:.1}" width="{tile_w:.1}" height="{tile_h:.1}" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1"/>"##,
+            r##"  <rect x="{tx:.1}" y="{ty:.1}" width="{tile_w:.1}" height="{tile_h:.1}" rx="10" fill="#F6F7F9"/>"##,
         );
         let _ = writeln!(
             out,
-            r#"  <text x="{lx:.1}" y="{ly:.1}" class="muted" font-size="11.5">{escaped_label}</text>"#,
+            r#"  <text x="{lx:.1}" y="{ly:.1}" class="subtle" font-size="11.5">{escaped_label}</text>"#,
         );
         let _ = writeln!(
             out,
@@ -1119,27 +1136,27 @@ const fn severity_palette(
     let en = locale.is_english();
     match severity {
         SeverityLight::Red => (
-            "#EF4444",
-            "#23141B",
-            "#5B212A",
+            "#E11D48",
+            "#FFF1F2",
+            "#BE123C",
             if en { "Bottleneck" } else { "明显瓶颈" },
         ),
         SeverityLight::Yellow => (
-            "#F59E0B",
-            "#241D12",
-            "#59441A",
+            "#D97706",
+            "#FFFBEB",
+            "#B45309",
             if en { "Moderate" } else { "中度瓶颈" },
         ),
         SeverityLight::Green => (
-            "#10B981",
-            "#0F241F",
-            "#1E4D3E",
+            "#059669",
+            "#ECFDF5",
+            "#047857",
             if en { "Smooth" } else { "运行平稳" },
         ),
         SeverityLight::GrayUncertain => (
-            "#94A3B8",
-            "#172033",
-            "#334155",
+            "#64748B",
+            "#EDF0F4",
+            "#475569",
             if en { "Uncertain" } else { "证据不足" },
         ),
     }
@@ -1157,8 +1174,8 @@ const fn confidence_badge(
             } else {
                 "高置信度"
             },
-            "#064E3B",
-            "#6EE7B7",
+            "#FFFFFF",
+            "#047857",
         ),
         Confidence::Medium => (
             if en {
@@ -1166,13 +1183,13 @@ const fn confidence_badge(
             } else {
                 "中置信度"
             },
-            "#78350F",
-            "#FDE68A",
+            "#FFFFFF",
+            "#B45309",
         ),
         Confidence::Low => (
             if en { "Low Confidence" } else { "低置信度" },
-            "#334155",
-            "#CBD5E1",
+            "#FFFFFF",
+            "#475569",
         ),
     }
 }
@@ -1189,7 +1206,7 @@ const fn stutter_cause_style(
             } else {
                 "显存溢出换页"
             },
-            "#EF4444",
+            "#E11D48",
         ),
         StutterCause::RamPaging => (
             if en {
@@ -1197,7 +1214,7 @@ const fn stutter_cause_style(
             } else {
                 "系统内存换页"
             },
-            "#F97316",
+            "#EA580C",
         ),
         StutterCause::DiskReadLatency => (
             if en {
@@ -1205,7 +1222,7 @@ const fn stutter_cause_style(
             } else {
                 "硬盘读取延迟"
             },
-            "#EAB308",
+            "#D97706",
         ),
         StutterCause::BackgroundProcess => (
             if en {
@@ -1213,7 +1230,7 @@ const fn stutter_cause_style(
             } else {
                 "后台进程抢占"
             },
-            "#A855F7",
+            "#7C3AED",
         ),
         StutterCause::CpuSpikeOrShaderCompile => (
             if en {
@@ -1221,7 +1238,7 @@ const fn stutter_cause_style(
             } else {
                 "CPU 尖峰 / 着色器编译"
             },
-            "#38BDF8",
+            "#2563EB",
         ),
         StutterCause::NoHardwareAnomaly => (
             if en {
@@ -1236,9 +1253,9 @@ const fn stutter_cause_style(
 
 const fn action_priority_colors(priority: ActionPriority) -> (&'static str, &'static str) {
     match priority {
-        ActionPriority::FreeImmediate => ("#064E3B", "#6EE7B7"),
-        ActionPriority::MaintenanceOrBackground => ("#78350F", "#FDE68A"),
-        ActionPriority::HardwareUpgrade => ("#0C4A6E", "#7DD3FC"),
+        ActionPriority::FreeImmediate => ("#ECFDF5", "#047857"),
+        ActionPriority::MaintenanceOrBackground => ("#FFFBEB", "#B45309"),
+        ActionPriority::HardwareUpgrade => ("#EFF6FF", "#1D4ED8"),
     }
 }
 
