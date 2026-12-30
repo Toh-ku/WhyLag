@@ -377,21 +377,22 @@ fn diagnosis_report_json_roundtrip() {
             vram_total_gb: MetricValue::Available(8.0),
             vram_shared_peak_delta_gb: MetricValue::Available(1.4),
         },
+        timeline: None,
     };
 
     let json = serde_json::to_string_pretty(&report).expect("serialize report");
     let decoded: DiagnosisReport = serde_json::from_str(&json).expect("deserialize report");
     assert_eq!(report, decoded);
 
-    // Backward compatibility: legacy JSON without `locale` defaults to `ZhCn`.
+    // Backward compatibility: legacy JSON without `locale` or `timeline` defaults cleanly.
     let mut value: serde_json::Value = serde_json::from_str(&json).expect("json value");
-    value
-        .as_object_mut()
-        .expect("report object")
-        .remove("locale");
+    let obj = value.as_object_mut().expect("report object");
+    obj.remove("locale");
+    obj.remove("timeline");
     let legacy: DiagnosisReport =
         serde_json::from_value(value).expect("legacy report deserializes");
     assert_eq!(legacy.locale, whylag_schema::ReportLocale::ZhCn);
+    assert_eq!(legacy.timeline, None);
     assert_eq!(
         whylag_schema::ReportLocale::parse_tag("en-US"),
         Some(whylag_schema::ReportLocale::EnUs)

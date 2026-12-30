@@ -18,7 +18,7 @@ pub use codec::{
 pub use error::SchemaError;
 pub use report::{
     ActionRecommendation, BottleneckFinding, DiagnosisReport, FluencyMetrics, ProMetricsSummary,
-    Resolution, StutterCategorySummary,
+    ReportTimeline, Resolution, StutterCategorySummary, TimelinePoint, TimelineStutterMarker,
 };
 pub use sanitize::{
     contains_personal_path, sanitize_process_name, validate_archive, validate_frame,

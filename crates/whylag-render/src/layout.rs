@@ -1319,6 +1319,7 @@ mod tests {
                 vram_total_gb: MetricValue::Available(7.8),
                 vram_shared_peak_delta_gb: MetricValue::Unavailable,
             },
+            timeline: None,
         }
     }
 

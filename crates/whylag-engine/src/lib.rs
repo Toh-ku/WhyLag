@@ -10,6 +10,7 @@ pub mod dimension_a;
 pub mod dimension_b;
 pub mod error;
 pub mod metrics;
+pub mod timeline;
 
 use whylag_schema::{
     DiagnosisReport, DiskType, FluencyMetrics, HardwareProfile, ReportLocale, Resolution,
@@ -25,6 +26,7 @@ pub use dimension_b::{
 };
 pub use error::EngineError;
 pub use metrics::{SessionMetrics, compute_metrics};
+pub use timeline::build_report_timeline;
 
 /// Runs the complete offline diagnosis pipeline over a [`TraceArchive`] using default thresholds
 /// and the default Simplified Chinese (`zh-CN`) locale.
@@ -111,6 +113,8 @@ pub fn analyze_archive_localized(
         _ => None,
     };
 
+    let timeline = build_report_timeline(&cleaned, &dim_b);
+
     Ok(DiagnosisReport {
         schema_version: SCHEMA_VERSION,
         locale,
@@ -132,6 +136,7 @@ pub fn analyze_archive_localized(
         stutter_breakdown: dim_b.breakdown,
         actions,
         pro_metrics: metrics.pro_metrics,
+        timeline,
     })
 }
 

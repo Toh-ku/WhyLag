@@ -272,7 +272,8 @@ impl LocalStore {
         locale: ReportLocale,
     ) -> Result<HistoryRecord, DesktopError> {
         let mut record = self.load_record(id)?;
-        if record.report.locale != locale
+        let needs_reanalysis = record.report.locale != locale || record.report.timeline.is_none();
+        if needs_reanalysis
             && let Ok(archive_path) = self.stored_archive_path(id)
             && let Ok(archive) = read_archive_from_path(&archive_path)
             && let Ok(localized_report) = analyze_archive_with_locale(&archive, locale)
@@ -573,6 +574,7 @@ mod tests {
             stutter_breakdown: Vec::new(),
             actions: Vec::new(),
             pro_metrics: ProMetricsSummary::default(),
+            timeline: None,
         }
     }
 

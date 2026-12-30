@@ -1028,11 +1028,19 @@ mod tests {
 
         let zh_record = diagnose_and_store_archive(&store, &fixture).expect("diagnose zh");
         assert_eq!(zh_record.report.locale, ReportLocale::ZhCn);
+        assert!(
+            zh_record
+                .report
+                .timeline
+                .as_ref()
+                .is_some_and(|t| t.points.len() >= 20)
+        );
 
         let en_record = store
             .load_record_for_locale(&zh_record.summary.id, ReportLocale::EnUs)
             .expect("re-diagnose in english");
         assert_eq!(en_record.report.locale, ReportLocale::EnUs);
+        assert!(en_record.report.timeline.is_some());
         assert_eq!(en_record.report.primary.kind, zh_record.report.primary.kind);
         assert!(
             !en_record

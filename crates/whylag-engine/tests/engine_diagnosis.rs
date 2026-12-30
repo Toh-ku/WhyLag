@@ -632,6 +632,13 @@ fn english_locale_diagnosis_produces_pure_english_report_matching_fixture_findin
 
     assert_eq!(en_report.locale, ReportLocale::EnUs);
     assert_eq!(en_report.primary.kind, BottleneckKind::RamPaging);
+    let timeline = en_report
+        .timeline
+        .as_ref()
+        .expect("real fixture produces pro timeline");
+    assert!(timeline.points.len() >= 20);
+    assert_ne!(timeline.stutters.len(), 0);
+    assert!(timeline.points.iter().any(|p| p.gpu_freq_mhz.is_some()));
     assert_eq!(en_report.primary.confidence, Confidence::High);
     assert_eq!(
         en_report.secondary.as_ref().map(|s| s.kind),

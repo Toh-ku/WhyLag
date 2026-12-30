@@ -88,6 +88,46 @@ pub struct ProMetricsSummary {
     pub vram_shared_peak_delta_gb: MetricValue<f64>,
 }
 
+/// One downsampled time bucket (typically 1 second) for the collapsible pro timeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimelinePoint {
+    /// Elapsed seconds from the start of the cleaned effective session.
+    pub t_secs: f64,
+    /// Median display frame interval in milliseconds (`msBetweenDisplayChange` / `msBetweenPresents`).
+    pub display_ms: f64,
+    /// Median `msGPUBusy` in milliseconds during this bucket, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_busy_ms: Option<f64>,
+    /// Median effective GPU clock frequency in MHz during this bucket, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_freq_mhz: Option<f64>,
+}
+
+/// One transient stutter marker plotted along the collapsible pro timeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimelineStutterMarker {
+    /// Elapsed seconds from the start of the cleaned effective session.
+    pub t_secs: f64,
+    /// Display interval (ms) of the stuttering frame.
+    pub display_ms: f64,
+    /// Absorbed Dimension B root cause.
+    pub cause: StutterCause,
+}
+
+/// Downsampled pro-level `Frametime` / `GPU Busy` / `GPU Frequency` timeline with stutter markers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReportTimeline {
+    /// Bucket duration in seconds (default `1.0`, scaled up for long captures).
+    pub bucket_secs: f64,
+    /// Total elapsed span covered by the timeline in seconds.
+    pub span_secs: f64,
+    /// Chronologically ordered downsampled buckets.
+    pub points: Vec<TimelinePoint>,
+    /// Noticeable stutter markers aligned onto the same `t_secs` axis.
+    #[serde(default)]
+    pub stutters: Vec<TimelineStutterMarker>,
+}
+
 /// Complete structured diagnosis report rendered to desktop UI and PNG share cards.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiagnosisReport {
@@ -122,4 +162,7 @@ pub struct DiagnosisReport {
     pub actions: Vec<ActionRecommendation>,
     /// Collapsible pro metrics for enthusiasts and forum helpers.
     pub pro_metrics: ProMetricsSummary,
+    /// Optional downsampled pro timeline (`Frametime` / `GPU Busy` / `GPU Clock` + stutter markers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<ReportTimeline>,
 }
